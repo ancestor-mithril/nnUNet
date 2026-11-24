@@ -675,6 +675,50 @@ def validate(args):
     with open(os.path.join(save_folder, f"dice_summary.json"), "w") as f:
         f.write(str(dice_table))
 
+def make_fold_dice_table(
+    report: str | Path,
+    decimals: int = 5,
+) -> str:
+    with Path(report).open("r", encoding="utf-8") as file:
+        data = json.load(file)
+
+    label_names = [
+        name
+        for name, index in sorted(
+            data["labels"].items(),
+            key=lambda item: item[1],
+        )
+        if index != 0
+    ]
+
+    table = PrettyTable()
+    table.field_names = ["Fold", *label_names]
+
+    for fold_name, fold_data in data["folds"].items():
+        fold_number = fold_name.removeprefix("fold_")
+
+        table.add_row(
+            [
+                fold_number,
+                *[
+                    f"{fold_data['metrics'][label]['dice']:.{decimals}f}"
+                    for label in label_names
+                ],
+            ]
+        )
+
+    table.add_row(
+        [
+            "all",
+            *[
+                f"{data['global_metrics'][label]['dice']:.{decimals}f}"
+                for label in label_names
+            ],
+        ]
+    )
+
+    return table.get_string()
+
 
 def make_global_dice_table(
     reports: dict[str, str | Path],
@@ -789,7 +833,7 @@ def cross_validate(args):
     common_evaluation_files.update(
         set.intersection(*evaluation_files)
     )
-
+    summary_holder = {}
     for evaluation_file in sorted(common_evaluation_files):
         print("Report for", evaluation_file)
         fold_paths = {
@@ -823,6 +867,10 @@ def cross_validate(args):
 
         print(f"K-fold metrics written to {metrics_path}")
         print(f"K-fold report written to {report_path}")
+        summary_holder[suffix] = metrics_path
+    dice_table = make_fold_dice_table(summary_holder)
+    with open(os.path.join(output, f"dice_summary.json"), "w") as f:
+        f.write(str(dice_table))
 
 
 def props(_):
