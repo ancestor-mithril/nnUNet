@@ -702,7 +702,7 @@ def make_fold_dice_table(
 
             rows.append(
                 [
-                    report, fold_number,
+                    report_name, fold_number,
                     *[
                         f"{fold_data['metrics'][label]['dice']:.{decimals}f}"
                         for label in label_names
@@ -712,7 +712,7 @@ def make_fold_dice_table(
 
         rows.append(
             [
-                report, "all",
+                report_name, "all",
                 *[
                     f"{data['global_metrics'][label]['dice']:.{decimals}f}"
                     for label in label_names
