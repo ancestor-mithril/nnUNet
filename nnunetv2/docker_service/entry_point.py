@@ -676,47 +676,56 @@ def validate(args):
         f.write(str(dice_table))
 
 def make_fold_dice_table(
-    report: str | Path,
+    reports: dict[str, str | Path],
     decimals: int = 5,
 ) -> str:
-    with Path(report).open("r", encoding="utf-8") as file:
-        data = json.load(file)
+    rows = []
+    label_names = None
+    for report_name, path in reports.items():
+        with Path(path).open("r", encoding="utf-8") as file:
+            data = json.load(file)
 
-    label_names = [
-        name
-        for name, index in sorted(
-            data["labels"].items(),
-            key=lambda item: item[1],
-        )
-        if index != 0
-    ]
+        if label_names is None:
+            label_names = [
+                name
+                for name, index in sorted(
+                    data["labels"].items(),
+                    key=lambda item: item[1],
+                )
+                if index != 0
+            ]
 
-    table = PrettyTable()
-    table.field_names = ["Fold", *label_names]
 
-    for fold_name, fold_data in data["folds"].items():
-        fold_number = fold_name.removeprefix("fold_")
 
-        table.add_row(
+        for fold_name, fold_data in data["folds"].items():
+            fold_number = fold_name.removeprefix("fold_")
+
+            rows.append(
+                [
+                    report, fold_number,
+                    *[
+                        f"{fold_data['metrics'][label]['dice']:.{decimals}f}"
+                        for label in label_names
+                    ],
+                ]
+            )
+
+        rows.append(
             [
-                fold_number,
+                report, "all",
                 *[
-                    f"{fold_data['metrics'][label]['dice']:.{decimals}f}"
+                    f"{data['global_metrics'][label]['dice']:.{decimals}f}"
                     for label in label_names
                 ],
             ]
         )
 
-    table.add_row(
-        [
-            "all",
-            *[
-                f"{data['global_metrics'][label]['dice']:.{decimals}f}"
-                for label in label_names
-            ],
-        ]
-    )
+    table = PrettyTable()
+    table.field_names = ["Report", "Fold", *label_names]
+    table.align["Report"] = "l"
 
+    for row in rows:
+        table.add_row(row)
     return table.get_string()
 
 
