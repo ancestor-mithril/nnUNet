@@ -540,6 +540,7 @@ def validate(args):
     summary_holder = {}
     for step_size, other in [
         (0.5, None),  # Must be first
+        (0.5, "train"),
         # (0.5, "dilate_tromb"),
         # (0.35, None),
         # (0.45, None),
@@ -580,6 +581,10 @@ def validate(args):
                     print(f"WARNING! Target not found in {labels}. Skipping {validation_path_name}!")
                     continue
                 envs["DILATE_TROMB_LABEL"] = str(tromb_index)
+            elif other == "train":
+                print("Using train")
+                envs["TEST_TRAINING"] = "1"
+                envs["DO_VALIDATION"] = "0"
             else:
                 print(f"NOT IMPLEMENTED! Skipping {validation_path_name}!")
                 continue

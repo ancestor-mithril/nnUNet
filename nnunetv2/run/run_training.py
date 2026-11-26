@@ -242,6 +242,9 @@ def execute_training(trainer_factory: Callable[[torch.device], nnUNetTrainer], d
             options.export_validation_probabilities, options.step_size_for_val, options.val_path)
     else:
         print("Validation not done. To run validation, set the environment: DO_VALIDATION=1")
+    if os.getenv("TEST_TRAINING", "0") == "1":
+        nnunet_trainer.perform_actual_validation(
+            options.export_validation_probabilities, options.step_size_for_val, options.val_path, on_train=True)
 
 
 def run_intranode_ddp(rank: int, trainer_factory: Callable[[torch.device], nnUNetTrainer], world_size: int,

@@ -1599,7 +1599,8 @@ class nnUNetTrainer(object):
         zero_missing_momentum_buffers(self.optimizer)
 
     @torch.inference_mode()
-    def perform_actual_validation(self, save_probabilities: bool = False, step_size: float = 0.5, validation_path: str = "validation"):
+    def perform_actual_validation(self, save_probabilities: bool = False, step_size: float = 0.5,
+                                  validation_path: str = "validation", on_train: bool = False):
         self.set_deep_supervision_enabled(False)
         self.network.eval()
 
@@ -1627,7 +1628,9 @@ class nnUNetTrainer(object):
 
             # we cannot use self.get_tr_and_val_datasets() here because we might be DDP and then we have to distribute
             # the validation keys across the workers.
-            _, val_keys = self.do_split()
+            tr_keys, val_keys = self.do_split()
+            if on_train:
+                val_keys = tr_keys
             if self.is_ddp:
                 last_barrier_at_idx = len(val_keys) // dist.get_world_size() - 1
 
