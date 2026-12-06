@@ -253,6 +253,7 @@ def update_network_config(path, enc=None, dec=None, features=None, config="3d_fu
         arch["n_conv_per_stage_decoder"] = dec
     if features:
         arch["features_per_stage"] = features
+    arch["n_stages"] = len(arch["features_per_stage"])
 
     print("Updated")
     print("n_stages", arch["n_stages"])
@@ -367,6 +368,15 @@ def preprocess(args):
             enc=[1, 3, 5, 6, 7, 8],
             dec=[1, 1, 1, 1, 1],
             features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 26:
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8, 8],
+            dec=[2, 2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400, 400],
             patch_size=[256, 128, 128],
             spacing=[1.0, 1.0, 1.0],
         )
