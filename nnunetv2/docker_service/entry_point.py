@@ -14,7 +14,6 @@ from label_metrics import evaluate_folders, KFoldResult, evaluate_files
 from tqdm import tqdm
 from prettytable import PrettyTable
 
-
 num_epochs_range = [
     "1",
     "100",
@@ -253,7 +252,16 @@ def update_network_config(path, enc=None, dec=None, features=None, config="3d_fu
         arch["n_conv_per_stage_decoder"] = dec
     if features:
         arch["features_per_stage"] = features
-    arch["n_stages"] = len(arch["features_per_stage"])
+    new_n = len(arch["features_per_stage"])
+    if arch["n_stages"] != new_n:
+        print("Updating n_stages from", arch["n_stages"], "to", new_n)
+        while len(arch["kernel_sizes"]) != new_n:
+            arch["kernel_sizes"].append(arch["kernel_sizes"][-1])
+        while len(arch["strides"]) != new_n:
+            arch["strides"].append(arch["strides"][-1])
+        print("kernel_sizes", arch["kernel_sizes"])
+        print("strides", arch["strides"])
+        arch["n_stages"] = new_n
 
     print("Updated")
     print("n_stages", arch["n_stages"])
@@ -690,9 +698,10 @@ def validate(args):
     with open(os.path.join(save_folder, f"dice_summary.json"), "w") as f:
         f.write(str(dice_table))
 
+
 def make_fold_dice_table(
-    reports: dict[str, str | Path],
-    decimals: int = 5,
+        reports: dict[str, str | Path],
+        decimals: int = 5,
 ) -> str:
     rows = []
     label_names = None
@@ -709,8 +718,6 @@ def make_fold_dice_table(
                 )
                 if index != 0
             ]
-
-
 
         for fold_name, fold_data in data["folds"].items():
             fold_number = fold_name.removeprefix("fold_")
@@ -745,8 +752,8 @@ def make_fold_dice_table(
 
 
 def make_global_dice_table(
-    reports: dict[str, str | Path],
-    decimals: int = 5,
+        reports: dict[str, str | Path],
+        decimals: int = 5,
 ) -> str:
     rows = []
     label_names = None
@@ -783,6 +790,7 @@ def make_global_dice_table(
         table.add_row(row)
 
     return table.get_string()
+
 
 def cross_validate(args):
     print("Sleeping for 20 seconds...")
@@ -874,8 +882,8 @@ def cross_validate(args):
             suffix = ""
         else:
             suffix = evaluation_file[
-                len("evaluation"):-len(".json")
-            ]
+                     len("evaluation"):-len(".json")
+                     ]
 
         metrics_path = os.path.join(
             output,
