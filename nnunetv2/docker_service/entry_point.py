@@ -479,11 +479,12 @@ def train(args):
     if parts is not None:
         print(f"Using parts {parts}")
         if parts[1] == "wl1":
-            parts[1] = "deep"  # Temp fix
-
-        if parts[1] == "wl1":
             print("Using wl1")
+            raise RuntimeError("Disabled")
             handle_wl1(dataset_json, envs)
+        elif parts[1] == "deep":
+            print("using deep supervision for 2 layers")
+            envs["deep_supervision"] = "2"
         else:
             print("Unknown parts[1]")
     command = (

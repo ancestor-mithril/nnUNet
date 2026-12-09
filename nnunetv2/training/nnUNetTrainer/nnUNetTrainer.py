@@ -256,7 +256,7 @@ class nnUNetTrainer(object):
         self.num_val_iterations_per_epoch = int(os.getenv("num_val_iterations_per_epoch", "10"))
         self.num_epochs = int(os.getenv("NUM_EPOCHS", "1000"))
         self.current_epoch = 0
-        self.enable_deep_supervision = True
+        self.enable_deep_supervision = True if os.getenv("deep_supervision", "0") != "1" else False
 
         ### Dealing with labels/regions
         self.label_manager = self.plans_manager.get_label_manager(dataset_json)
@@ -615,6 +615,13 @@ class nnUNetTrainer(object):
         if self.enable_deep_supervision:
             deep_supervision_scales = self._get_deep_supervision_scales()
             weights = np.array([1 / (2 ** i) for i in range(len(deep_supervision_scales))])
+            deep_supervision_type = os.getenv("deep_supervision", "0")
+            if deep_supervision_type != "0":
+                print("Custom deep_supervision_type, is", deep_supervision_type)
+            if deep_supervision_type == "2":
+                weights *= 0
+                weights[0] = 1.0
+                weights[1] = 0.5
             if self.is_ddp:
                 # very strange and stupid interaction. DDP crashes and complains about unused parameters due to
                 # weights[-1] = 0. Interestingly this crash doesn't happen with torch.compile enabled. Strange stuff.
