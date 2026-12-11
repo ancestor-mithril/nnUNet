@@ -73,16 +73,17 @@ class MemoryEfficientSoftDiceLoss(nn.Module):
 
         self.do_bg = do_bg
         self.batch_dice = batch_dice
-        self.apply_nonlin = apply_nonlin
-        self.smooth = smooth
+        self.apply_nonlin = apply_nonlin if apply_nonlin is not None else nn.Identity()
+        self.smooth = float(smooth)
         self.ddp = ddp
 
     def forward(self, x, y, loss_mask=None):
-        if self.apply_nonlin is not None:
-            x = self.apply_nonlin(x)
+        x = self.apply_nonlin(x)
 
         # make everything shape (b, c)
         axes = tuple(range(2, x.ndim))
+        not_bg = not self.do_bg
+        no_mask = loss_mask is None
 
         with torch.no_grad():
             if x.ndim != y.ndim:
@@ -92,19 +93,18 @@ class MemoryEfficientSoftDiceLoss(nn.Module):
                 # if this is the case then gt is probably already a one hot encoding
                 y_onehot = y.to(torch.float32)
             else:
-                y_onehot = torch.zeros(x.shape, device=x.device, dtype=torch.float32)
-                y_onehot.scatter_(1, y.long(), 1)
+                y_onehot = torch.zeros(x.shape, device=x.device, dtype=torch.float32).scatter_(1, y.long(), 1)
 
-            if not self.do_bg:
+            if not_bg:
                 y_onehot = y_onehot[:, 1:]
 
-            sum_gt = y_onehot.sum(axes, dtype=torch.float32) if loss_mask is None else (y_onehot * loss_mask).sum(axes, dtype=torch.float32)
+            sum_gt = y_onehot.sum(axes, dtype=torch.float32) if no_mask else (y_onehot * loss_mask).sum(axes, dtype=torch.float32)
 
         # this one MUST be outside the with torch.no_grad(): context. Otherwise no gradients for you
-        if not self.do_bg:
+        if not_bg:
             x = x[:, 1:]
 
-        if loss_mask is None:
+        if no_mask:
             intersect = (x * y_onehot).sum(axes, dtype=torch.float32)
             sum_pred = x.sum(axes, dtype=torch.float32)
         else:
@@ -124,10 +124,7 @@ class MemoryEfficientSoftDiceLoss(nn.Module):
                 sum_pred = global_sum(sum_pred)
                 sum_gt = global_sum(sum_gt)
 
-        dc = (2 * intersect + self.smooth) / (sum_gt + sum_pred + float(self.smooth)).clamp_min(1e-8)
-
-        dc = dc.mean()
-        return -dc
+        return -((2 * intersect + self.smooth) / (sum_gt + sum_pred + self.smooth).clamp_min(1e-8)).mean()
 
 
 def get_tp_fp_fn_from_argmax(pred_seg: torch.Tensor, gt: torch.Tensor, num_classes: int,

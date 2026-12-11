@@ -8,6 +8,8 @@ class RobustCrossEntropyLoss(nn.CrossEntropyLoss):
     this is just a compatibility layer because my target tensor is float and has an extra dimension
 
     input must be logits, not probabilities!
+
+    # TODO: Ensure this compatibility layer is not needed anymore
     """
     def forward(self, input: Tensor, target: Tensor) -> Tensor:
         if target.ndim == input.ndim:
