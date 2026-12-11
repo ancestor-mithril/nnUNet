@@ -1233,7 +1233,7 @@ class nnUNetTrainer(object):
         self.lr_scheduler.step(self.current_epoch)
         lr = float(self.optimizer.param_groups[0]['lr'])
         self.print_to_log_file(f'\nEpoch {self.current_epoch}'
-                               f"\nCurrent learning rate: {lr:.5f}")
+                               f"\nCurrent learning rate: {lr:.5e}")
         self.logger.log('lrs', lr, self.current_epoch)
 
     def train_step(self, batch: dict) -> dict:
