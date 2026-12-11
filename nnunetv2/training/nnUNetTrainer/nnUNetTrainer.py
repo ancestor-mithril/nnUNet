@@ -1231,24 +1231,18 @@ class nnUNetTrainer(object):
     def on_train_epoch_start(self):
         self.network.train()
         self.lr_scheduler.step(self.current_epoch)
-        self.print_to_log_file('')
-        self.print_to_log_file(f'Epoch {self.current_epoch}')
-        self.print_to_log_file(
-            f"Current learning rate: {np.round(self.optimizer.param_groups[0]['lr'], decimals=5)}")
-        # lrs are the same for all workers so we don't need to gather them in case of DDP training
-        self.logger.log('lrs', self.optimizer.param_groups[0]['lr'], self.current_epoch)
+        lr = float(self.optimizer.param_groups[0]['lr'])
+        self.print_to_log_file(f'\nEpoch {self.current_epoch}'
+                               f"\nCurrent learning rate: {lr:.5f}")
+        self.logger.log('lrs', lr, self.current_epoch)
 
     def train_step(self, batch: dict) -> dict:
-        data = batch['data']
+        data = batch['data'].to(self.device, non_blocking=True)
         target = batch['target']
-
-        data = data.to(self.device, non_blocking=True)
         if isinstance(target, list):
             target = [i.to(self.device, non_blocking=True) for i in target]
         else:
             target = target.to(self.device, non_blocking=True)
-
-        # assert_model_finite(self.network, "pre-forward")
 
         self.optimizer.zero_grad(set_to_none=True)
         # Autocast can be annoying
@@ -1260,16 +1254,8 @@ class nnUNetTrainer(object):
             # del data
             l = self.loss(output, target)
 
-
-        # assert_finite_tensor("data", data)
-        # assert_finite_tensor("target", target)
-        # assert_finite_tensor("output", output)
-        # assert_finite_tensor("l", l)
-        # sleep(20 / 250)
-
         if self.grad_scaler is not None:
             self.grad_scaler.scale(l).backward()
-            # sleep(20 / 250)
             self.grad_scaler.unscale_(self.optimizer)
             torch.nn.utils.clip_grad_norm_(self.network.parameters(), self.clip_value)
             self.grad_scaler.step(self.optimizer)
@@ -1297,10 +1283,9 @@ class nnUNetTrainer(object):
         self.network.eval()
 
     def validation_step(self, batch: dict) -> dict:
-        data = batch['data']
+        data = batch['data'].to(self.device, non_blocking=True)
         target = batch['target']
 
-        data = data.to(self.device, non_blocking=True)
         if isinstance(target, list):
             target = [i.to(self.device, non_blocking=True) for i in target]
         else:
@@ -1913,18 +1898,14 @@ class nnUNetTrainer(object):
             self.on_epoch_start()
 
             self.on_train_epoch_start()
-            train_outputs = []
-            for batch_id in range(self.num_iterations_per_epoch):
-                train_outputs.append(self.train_step(next(self.dataloader_train)))
+            train_outputs = [self.train_step(next(self.dataloader_train)) for _ in range(self.num_iterations_per_epoch)]
             # the steps leave their outputs on the device (see train_step); the epoch-end hooks get them as numpy
             # arrays, all moved at once
             self.on_train_epoch_end(outputs_to_host(train_outputs))
 
             with torch.no_grad():
                 self.on_validation_epoch_start()
-                val_outputs = []
-                for batch_id in range(self.num_val_iterations_per_epoch):
-                    val_outputs.append(self.validation_step(next(self.dataloader_val)))
+                val_outputs = [self.validation_step(next(self.dataloader_val)) for _ in  range(self.num_val_iterations_per_epoch)]
                 self.on_validation_epoch_end(outputs_to_host(val_outputs))
 
             self.on_epoch_end()
