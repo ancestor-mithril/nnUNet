@@ -323,24 +323,23 @@ class ThrombosisOversamplingDataLoader(nnUNetDataLoader):
 
     def get_bbox(
         self,
-        data_shape,
-        force_fg,
-        class_locations,
-        overwrite_class=None,
-        verbose=False,
+        identifier: str,
+        data_shape: np.ndarray,
+        force_fg: bool,
+        overwrite_class: Union[int, Tuple[int, ...]] = None,
+        verbose: bool = False,
     ):
-        if (
-            force_fg
-            and class_locations is not None
-            and self.thrombosis_label in class_locations
-            and len(class_locations[self.thrombosis_label]) > 0
-        ):
-            overwrite_class = self.thrombosis_label
+        if force_fg:
+            fg_locations = self._data.foreground_locations
+
+            # Force thrombosis only when this particular case contains it.
+            if fg_locations.count(identifier, self.thrombosis_label) > 0:
+                overwrite_class = self.thrombosis_label
 
         return super().get_bbox(
-            data_shape,
-            force_fg,
-            class_locations,
+            identifier=identifier,
+            data_shape=data_shape,
+            force_fg=force_fg,
             overwrite_class=overwrite_class,
             verbose=verbose,
         )
