@@ -14,8 +14,15 @@ class DeepSupervisionWrapper(nn.Module):
         assert any([x != 0 for x in weight_factors]), "At least one weight factor should be != 0.0"
         self.weight_factors = tuple(weight_factors)
         self.loss = loss
+        self.active_weights = [
+            (i, w) for i, w in enumerate(weight_factors) if w != 0
+        ]
 
     def forward(self, *args):
+        return sum([
+            w * self.loss(*[arg[i] for arg in args])
+            for i, w in self.active_weights
+        ])
         assert all([isinstance(i, (tuple, list)) for i in args]), \
             f"all args must be either tuple or list, got {[type(i) for i in args]}"
         # we could check for equal lengths here as well, but we really shouldn't overdo it with checks because
