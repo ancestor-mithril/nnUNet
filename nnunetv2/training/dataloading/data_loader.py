@@ -318,6 +318,34 @@ class nnUNetDataLoader(DataLoader):
         return {'data': data_all, 'target': seg_all, 'keys': selected_keys}
 
 
+class ThrombosisOversamplingDataLoader(nnUNetDataLoader):
+    thrombosis_label = 3
+
+    def get_bbox(
+        self,
+        data_shape,
+        force_fg,
+        class_locations,
+        overwrite_class=None,
+        verbose=False,
+    ):
+        if (
+            force_fg
+            and class_locations is not None
+            and self.thrombosis_label in class_locations
+            and len(class_locations[self.thrombosis_label]) > 0
+        ):
+            overwrite_class = self.thrombosis_label
+
+        return super().get_bbox(
+            data_shape,
+            force_fg,
+            class_locations,
+            overwrite_class=overwrite_class,
+            verbose=verbose,
+        )
+
+
 if __name__ == '__main__':
     folder = join(nnUNet_preprocessed, 'Dataset002_Heart', 'nnUNetPlans_3d_fullres')
     ds = nnUNetDatasetBlosc2(folder)  # this does not load the properties (load_case never reads them)
