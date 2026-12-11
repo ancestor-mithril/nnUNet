@@ -24,6 +24,7 @@ num_epochs_range = [
     "1000",
     "1000_wl1",
     "1000_deep",
+    "1000_deep-over",
     "2000",
     "4000"
 ]
@@ -485,6 +486,10 @@ def train(args):
         elif parts[1] == "deep":
             print("using deep supervision for 2 layers")
             envs["deep_supervision"] = "2"
+        elif parts[1] == "deep-over":
+            print("using deep supervision for 2 layers")
+            envs["deep_supervision"] = "2"
+            envs["oversample_thrombosis"] = "1"
         else:
             print("Unknown parts[1]")
     command = (
