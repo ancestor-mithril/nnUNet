@@ -1232,8 +1232,8 @@ class nnUNetTrainer(object):
         self.network.train()
         self.lr_scheduler.step(self.current_epoch)
         lr = float(self.optimizer.param_groups[0]['lr'])
-        self.print_to_log_file(f'\nEpoch {self.current_epoch}'
-                               f"\nCurrent learning rate: {lr:.5e}")
+        self.print_to_log_file(f'Epoch {self.current_epoch}'
+                               f" -> Current learning rate: {lr:.5e}")
         self.logger.log('lrs', lr, self.current_epoch)
 
     def train_step(self, batch: dict) -> dict:
@@ -1406,7 +1406,7 @@ class nnUNetTrainer(object):
         self.print_to_log_file('Pseudo dice', [np.round(i, decimals=4) for i in
                                                self.logger.get_value('dice_per_class_or_region', step=-1)])
         self.print_to_log_file(
-            f"Epoch time: {np.round(self.logger.get_value('epoch_end_timestamps', step=-1) - self.logger.get_value('epoch_start_timestamps', step=-1), decimals=2)} s")
+            f"Epoch time: {np.round(self.logger.get_value('epoch_end_timestamps', step=-1) - self.logger.get_value('epoch_start_timestamps', step=-1), decimals=2)} s\n")
 
         # a termination signal may have arrived during this epoch, for example because the cluster job is about to
         # hit its time limit. This is where we act on it, so that we always exit on a clean epoch boundary.
