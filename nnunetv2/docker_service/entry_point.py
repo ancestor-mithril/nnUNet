@@ -23,6 +23,7 @@ num_epochs_range = [
     "750",
     "1000",
     "1000_wl1",
+    "1000_over",
     "1000_deep",
     "1000_deep-over",
     "2000",
@@ -380,12 +381,30 @@ def preprocess(args):
             patch_size=[256, 128, 128],
             spacing=[1.0, 1.0, 1.0],
         )
+    elif model_size == 25:
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
     elif model_size == 26:
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7, 8, 8],
             dec=[2, 2, 2, 2, 2, 2],
             features=[32, 64, 160, 256, 320, 400, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 27:
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400],
             patch_size=[256, 128, 128],
             spacing=[1.0, 1.0, 1.0],
         )
@@ -487,8 +506,11 @@ def train(args):
             print("using deep supervision for 2 layers")
             envs["deep_supervision"] = "2"
         elif parts[1] == "deep-over":
-            print("using deep supervision for 2 layers")
+            print("using deep supervision for 2 layers and oversample_thrombosis")
             envs["deep_supervision"] = "2"
+            envs["oversample_thrombosis"] = "1"
+        elif parts[1] == "over":
+            print("using oversample_thrombosis")
             envs["oversample_thrombosis"] = "1"
         else:
             print("Unknown parts[1]")
