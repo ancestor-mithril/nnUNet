@@ -31,21 +31,19 @@ num_epochs_range = [
 ]
 
 deep_sizes = [
-    18,
     23,
     25,
     22,
     26,
+    27,
+    28
 ]
 deep_and_wide_sizes = [
     32
 ]
 std_sizes = [
     8,
-    12,
-    16,
     24,
-
 ]
 model_sizes_range = list(sorted(deep_sizes + deep_and_wide_sizes + std_sizes))
 
@@ -400,6 +398,15 @@ def preprocess(args):
             spacing=[1.0, 1.0, 1.0],
         )
     elif model_size == 27:
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 28:
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8],
