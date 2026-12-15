@@ -805,12 +805,10 @@ class nnUNetTrainer(object):
                 if not isfile(splits_file):
                     self.print_to_log_file("Creating new 5-fold cross-validation split...")
                     all_keys_sorted = list(np.sort(list(dataset.identifiers)))
-                    print("all_keys_sorted", all_keys_sorted)
                     stratification_labels = None
                     if isfile(cases_file):
                         cases = load_json(cases_file)
-                        stratification_labels = {k: v["source_project"] for k, v in cases.items()}
-                        print("stratification_labels", stratification_labels)
+                        stratification_labels = {k: v.get("source_project", "none") for k, v in cases.items()}
                         save_json(stratification_labels, join(self.preprocessed_dataset_folder_base, "stratification.json"))
                     splits = generate_crossval_split(
                         all_keys_sorted, stratification_labels=stratification_labels, seed=12345, n_splits=5)

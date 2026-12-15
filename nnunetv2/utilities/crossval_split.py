@@ -18,12 +18,12 @@ def generate_crossval_split(
     else:
         missing = [identifier for identifier in identifiers if identifier not in stratification_labels]
         if missing:
-            raise ValueError(
-                f"Missing stratification labels for "
+            print(
+                f"WARNING! Missing stratification labels for "
                 f"{len(missing)} identifiers: {missing}"
             )
 
-        labels = np.asarray([stratification_labels[identifier] for identifier in identifiers])
+        labels = np.asarray([stratification_labels.get(identifier, "none") for identifier in identifiers])
 
         kfold = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
         split_iterator = kfold.split(identifiers, labels)
