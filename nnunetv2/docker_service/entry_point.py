@@ -30,7 +30,7 @@ num_epochs_range = [
     "4000"
 ]
 
-deep_sizes = [
+custom_sizes = [
     19,
     20,
     21,
@@ -47,7 +47,7 @@ deep_sizes = [
 std_sizes = [
     8,
 ]
-model_sizes_range = list(sorted(deep_sizes + deep_and_wide_sizes + std_sizes))
+model_sizes_range = list(sorted(custom_sizes + std_sizes))
 
 
 def run_command(command, envs):
