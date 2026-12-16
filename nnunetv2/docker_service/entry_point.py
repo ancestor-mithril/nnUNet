@@ -31,19 +31,21 @@ num_epochs_range = [
 ]
 
 deep_sizes = [
-    23,
-    25,
+    19,
+    20,
+    21,
     22,
+    23,
+    24,
+    25,
     26,
     27,
-    28
-]
-deep_and_wide_sizes = [
-    32
+    28,
+    29,
+    30,
 ]
 std_sizes = [
     8,
-    24,
 ]
 model_sizes_range = list(sorted(deep_sizes + deep_and_wide_sizes + std_sizes))
 
@@ -337,84 +339,132 @@ def preprocess(args):
         "nnUNetv2_plan_and_preprocess "
         f"-d {envs['nnUNet_dataset']} "
         f"-pl {envs['nnUNet_plans']} "
+        f"-gpu_memory_target {model_size} "
+    )
+    succeeded = run_command(command, envs)
+    if not succeeded:
+        print("Planning failed. Check the logs for the error")
+        raise RuntimeError("Planning failed")
+    if model_size == 19:  # 4 resolution levels, 0.6
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7],
+            dec=[1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6]
+        )
+    elif model_size == 20:  # 4 resolution levels, 1.0
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7],
+            dec=[1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0]
+        )
+    elif model_size == 21:  # 5 resolution levels, 0.6
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6]
+        )
+    elif model_size == 22:  # 5 resolution levels, 1.0
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 23:  # 5 resolution levels, big decoder, 0.6
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6],
+        )
+    elif model_size == 24:  # 5 resolution levels, big decoder, 1.0
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 25:  # 6 resolution levels, 0.6
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8, 9],
+            dec=[1, 1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400, 512],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6],
+        )
+    elif model_size == 26:  # 6 resolution levels, 1.0
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8, 9],
+            dec=[1, 1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400, 512],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 27:  # 5 resolution levels, big encoder, 0.6
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6],
+        )
+    elif model_size == 28:  # 5 resolution levels, big encoder, 1.0
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 29:  # 5 resolution levels, big encoder, big decoder, 0.6
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6],
+        )
+    elif model_size == 30:  # 5 resolution levels, big encoder, big decoder, 1.0
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    command = (
+        "nnUNetv2_preprocess "
+        f"-d {envs['nnUNet_dataset']} "
+        f"-plans_name {envs['nnUNet_plans']} "
         f"-np {args.num_workers} "
         f"-c {envs['nnUNet_conf']} "
-        f"-gpu_memory_target {model_size} "
     )
     succeeded = run_command(command, envs)
     if not succeeded:
         print("Preprocess failed. Check the logs for the error")
         raise RuntimeError("Preprocess failed")
 
-    if model_size in deep_sizes:
-        print("Using DEEP size")
-        # update_network_config(
-        #     os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-        #     enc=[1, 3, 4, 8, 8, 8],
-        #     dec=[2, 2, 1, 1, 1],
-        # )
-    elif model_size in deep_and_wide_sizes:
-        print("Using deep_and_wide size")
-        # update_network_config(os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-        #     enc=[1, 3, 4, 8, 8, 8],
-        #     dec=[2, 2, 2, 1, 1],
-        #     features=[48, 96, 128, 256, 320, 384]
-        # )
-
-    if model_size == 24:
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[1, 3, 5, 6, 7, 8],
-            dec=[1, 1, 1, 1, 1],
-            features=[32, 64, 160, 256, 320, 400],
-            patch_size=[256, 128, 128],
-            spacing=None
-        )
-    elif model_size == 23:
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[1, 3, 5, 6, 7, 8],
-            dec=[1, 1, 1, 1, 1],
-            features=[32, 64, 160, 256, 320, 400],
-            patch_size=[256, 128, 128],
-            spacing=[1.0, 1.0, 1.0],
-        )
-    elif model_size == 25:
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[1, 3, 5, 6, 7, 8],
-            dec=[2, 2, 2, 2, 2],
-            features=[32, 64, 160, 256, 320, 400],
-            patch_size=[256, 128, 128],
-            spacing=[1.0, 1.0, 1.0],
-        )
-    elif model_size == 26:
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[1, 3, 5, 6, 7, 8, 8],
-            dec=[2, 2, 2, 2, 2, 2],
-            features=[32, 64, 160, 256, 320, 400, 400],
-            patch_size=[256, 128, 128],
-            spacing=[1.0, 1.0, 1.0],
-        )
-    elif model_size == 27:
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[2, 4, 5, 6, 7, 8],
-            dec=[1, 1, 1, 1, 1],
-            features=[32, 64, 160, 256, 320, 400],
-            patch_size=[256, 128, 128],
-            spacing=[1.0, 1.0, 1.0],
-        )
-    elif model_size == 28:
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[2, 4, 5, 6, 7, 8],
-            dec=[2, 2, 2, 2, 2],
-            features=[32, 64, 160, 256, 320, 400],
-            patch_size=[256, 128, 128],
-            spacing=[1.0, 1.0, 1.0],
-        )
     command = (
         "nnUNetv2_train "
         f"-p {envs['nnUNet_plans']} "
