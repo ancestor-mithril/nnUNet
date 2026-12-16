@@ -336,7 +336,7 @@ def preprocess(args):
 
     envs = {**os.environ}
     command = (
-        "nnUNetv2_plan_and_preprocess "
+        "nnUNetv2_plan_experiment "
         f"-d {envs['nnUNet_dataset']} "
         f"-pl {envs['nnUNet_plans']} "
         f"-gpu_memory_target {model_size} "
