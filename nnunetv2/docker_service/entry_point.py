@@ -336,6 +336,22 @@ def preprocess(args):
 
     envs = {**os.environ}
     command = (
+        "nnUNetv2_extract_fingerprint "
+        f"-d {envs['nnUNet_dataset']} "
+        f"--verify_dataset_integrity"
+    )
+    succeeded = run_command(command, envs)
+    if not succeeded:
+        print("Fingerprint extraction failed failed when checking for integrity. Check the logs for the error")
+        command = (
+            "nnUNetv2_extract_fingerprint "
+            f"-d {envs['nnUNet_dataset']} "
+        )
+        succeeded = run_command(command, envs)
+        if not succeeded:
+            print("Fingerprint extraction failed failed. Check the logs for the error")
+            raise RuntimeError("Fingerprint extraction failed twice")
+    command = (
         "nnUNetv2_plan_experiment "
         f"-d {envs['nnUNet_dataset']} "
         f"-pl {envs['nnUNet_plans']} "
@@ -346,6 +362,7 @@ def preprocess(args):
         print("Planning failed. Check the logs for the error")
         raise RuntimeError("Planning failed")
     if model_size == 19:  # 4 resolution levels, 0.6
+        print("update_network_config, 4 resolution levels, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7],
@@ -355,6 +372,7 @@ def preprocess(args):
             spacing=[0.6, 0.6, 0.6]
         )
     elif model_size == 20:  # 4 resolution levels, 1.0
+        print("update_network_config, 4 resolution levels, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7],
@@ -364,6 +382,7 @@ def preprocess(args):
             spacing=[1.0, 1.0, 1.0]
         )
     elif model_size == 21:  # 5 resolution levels, 0.6
+        print("update_network_config, 5 resolution levels, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7, 8],
@@ -373,6 +392,7 @@ def preprocess(args):
             spacing=[0.6, 0.6, 0.6]
         )
     elif model_size == 22:  # 5 resolution levels, 1.0
+        print("update_network_config, 5 resolution levels, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7, 8],
@@ -382,6 +402,7 @@ def preprocess(args):
             spacing=[1.0, 1.0, 1.0],
         )
     elif model_size == 23:  # 5 resolution levels, big decoder, 0.6
+        print("update_network_config, 5 resolution levels, big decoder, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7, 8],
@@ -391,6 +412,7 @@ def preprocess(args):
             spacing=[0.6, 0.6, 0.6],
         )
     elif model_size == 24:  # 5 resolution levels, big decoder, 1.0
+        print("update_network_config, 5 resolution levels, big decoder, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7, 8],
@@ -400,6 +422,7 @@ def preprocess(args):
             spacing=[1.0, 1.0, 1.0],
         )
     elif model_size == 25:  # 6 resolution levels, 0.6
+        print("update_network_config, 6 resolution levels, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8, 9],
@@ -409,6 +432,7 @@ def preprocess(args):
             spacing=[0.6, 0.6, 0.6],
         )
     elif model_size == 26:  # 6 resolution levels, 1.0
+        print("update_network_config, 6 resolution levels, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8, 9],
@@ -418,6 +442,7 @@ def preprocess(args):
             spacing=[1.0, 1.0, 1.0],
         )
     elif model_size == 27:  # 5 resolution levels, big encoder, 0.6
+        print("update_network_config, 5 resolution levels, big encoder, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8],
@@ -427,6 +452,7 @@ def preprocess(args):
             spacing=[0.6, 0.6, 0.6],
         )
     elif model_size == 28:  # 5 resolution levels, big encoder, 1.0
+        print("update_network_config, 5 resolution levels, big encoder, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8],
@@ -436,6 +462,7 @@ def preprocess(args):
             spacing=[1.0, 1.0, 1.0],
         )
     elif model_size == 29:  # 5 resolution levels, big encoder, big decoder, 0.6
+        print("update_network_config, 5 resolution levels, big encoder, big decoder, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8],
@@ -445,6 +472,7 @@ def preprocess(args):
             spacing=[0.6, 0.6, 0.6],
         )
     elif model_size == 30:  # 5 resolution levels, big encoder, big decoder, 1.0
+        print("update_network_config, 5 resolution levels, big encoder, big decoder, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[2, 4, 5, 6, 7, 8],
