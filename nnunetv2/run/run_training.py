@@ -1,6 +1,7 @@
 import inspect
 import multiprocessing
 import os
+import signal
 import socket
 from dataclasses import dataclass
 from functools import partial
@@ -103,7 +104,9 @@ def get_trainer_from_args(dataset_name_or_id: Union[int, str],
 def _stored_epoch(checkpoint_file: str) -> Optional[int]:
     """
     The current_epoch stored in a checkpoint (the number of finished epochs), read without loading its tensors.
-    None if the file does not tell, for example because a custom trainer writes checkpoints of its own.
+    None if the file does not tell, for example because a custom trainer writes checkpoints of its own. A file that
+    cannot be read (OSError, for example a hiccup of network storage) is not such a case: the error is raised, so that
+    the training does not silently continue from the older checkpoint.
     """
     try:
         if checkpoint_file.endswith(CHECKPOINT_EXTENSION):
@@ -112,6 +115,8 @@ def _stored_epoch(checkpoint_file: str) -> Optional[int]:
             # mmap: the tensors are mapped, not read
             epoch = torch_load_restricted(checkpoint_file, map_location='cpu', mmap=True).get('current_epoch')
         return None if epoch is None else int(epoch)
+    except OSError:
+        raise
     except Exception:
         return None
 
@@ -140,6 +145,41 @@ def _checkpoint_to_continue_from(output_folder: str) -> Optional[str]:
     return latest
 
 
+def _checkpoint_all_ranks_continue_from(output_folder: str) -> Optional[str]:
+    """
+    _checkpoint_to_continue_from, with the same result on all ranks: global rank 0 looks at the files and tells the
+    others, also that there is no checkpoint or that it could not read one. If every rank looked for itself, network
+    storage could show them different files, and they would train on from different checkpoints (or one of them from
+    scratch) without any error: DDP only synchronizes the weights when it is constructed, which is before they are
+    loaded.
+    """
+    if not (dist.is_available() and dist.is_initialized()):
+        return _checkpoint_to_continue_from(output_folder)
+    choice = [None, None]  # file, error
+    if dist.get_rank() == 0:
+        try:
+            choice[0] = _checkpoint_to_continue_from(output_folder)
+        except Exception as e:
+            # raised on all ranks below. If rank 0 raised here, the others would wait for its broadcast
+            choice[1] = f'{type(e).__name__}: {e}'
+    dist.broadcast_object_list(choice, src=0)
+    checkpoint_file, error = choice
+    if error is not None:
+        raise RuntimeError(f'Cannot continue training: rank 0 failed to determine which checkpoint in {output_folder} '
+                           f'to continue from ({error})')
+    return checkpoint_file
+
+
+def _assert_all_ranks_are_at_the_same_epoch(nnunet_trainer: nnUNetTrainer) -> None:
+    """After loading a checkpoint. See _checkpoint_all_ranks_continue_from for what a difference would mean."""
+    if not (dist.is_available() and dist.is_initialized()):
+        return
+    epochs = [None] * dist.get_world_size()
+    dist.all_gather_object(epochs, getattr(nnunet_trainer, 'current_epoch', None))
+    if any(e != epochs[0] for e in epochs):
+        raise RuntimeError(f'The ranks loaded different checkpoints. current_epoch per rank: {epochs}')
+
+
 def maybe_load_checkpoint(nnunet_trainer: nnUNetTrainer, continue_training: bool, validation_only: bool,
                           pretrained_weights_file: str = None, validation_with_best: bool = False):
     if continue_training and pretrained_weights_file is not None:
@@ -147,7 +187,7 @@ def maybe_load_checkpoint(nnunet_trainer: nnUNetTrainer, continue_training: bool
                            'be used at the beginning of the training.')
     # find_checkpoint_file also finds the .pth checkpoints of trainings started with an older nnU-Net
     if continue_training:
-        expected_checkpoint_file = _checkpoint_to_continue_from(nnunet_trainer.output_folder)
+        expected_checkpoint_file = _checkpoint_all_ranks_continue_from(nnunet_trainer.output_folder)
         if expected_checkpoint_file is None:
             print("WARNING: Cannot continue training because there seems to be no checkpoint available to "
                   "continue from. Starting a new training...")
@@ -171,6 +211,7 @@ def maybe_load_checkpoint(nnunet_trainer: nnUNetTrainer, continue_training: bool
 
     if expected_checkpoint_file is not None:
         nnunet_trainer.load_checkpoint(expected_checkpoint_file)
+        _assert_all_ranks_are_at_the_same_epoch(nnunet_trainer)
 
 
 @dataclass
@@ -244,6 +285,44 @@ def run_intranode_ddp(rank: int, trainer_factory: Callable[[torch.device], nnUNe
             dist.destroy_process_group()
 
 
+def spawn_forwarding_sigusr1(fn: Callable, args: tuple, nprocs: int) -> None:
+    """
+    mp.spawn(fn, args=args, nprocs=nprocs, join=True), with SIGUSR1 passed on to the spawned processes.
+
+    The launcher of a `-num_gpus X` training is itself a process of the job, and without a handler SIGUSR1 terminates
+    it. Its workers then die with it (torch sets PDEATHSIG on them) before they reach the epoch boundary where they
+    would write a checkpoint. A scheduler that signals every process of a job, or only the one it started, hit this.
+    So the launcher catches SIGUSR1 and sends it to every worker, which stop the way a signalled rank always does
+    (see nnUNetTrainer._exit_signal_received). A worker that is signalled directly as well only sets its flag twice.
+
+    The workers are fresh interpreters (spawn). A handler of ours would be reset to the default action in them, but an
+    ignored signal stays ignored across exec. So they start with SIGUSR1 ignored, until the trainer installs its
+    handler: a signal that arrives before that (startup, process group creation, dataset loading) is dropped instead
+    of killing a rank. The same holds for the launcher in the moment between starting the workers and installing the
+    forwarding handler.
+    """
+    if not hasattr(signal, 'SIGUSR1'):  # Windows
+        mp.spawn(fn, args=args, nprocs=nprocs, join=True)
+        return
+    previous = signal.signal(signal.SIGUSR1, signal.SIG_IGN)
+    try:
+        context = mp.spawn(fn, args=args, nprocs=nprocs, join=False)
+
+        def forward(signum, frame):
+            # nothing that takes a lock in here: the handler interrupts the main thread at an arbitrary point
+            for p in context.processes:
+                try:
+                    os.kill(p.pid, signum)
+                except OSError:  # already gone
+                    pass
+
+        signal.signal(signal.SIGUSR1, forward)
+        while not context.join():
+            pass
+    finally:
+        signal.signal(signal.SIGUSR1, previous)
+
+
 def launch_training(trainer_factory: Callable[[torch.device], nnUNetTrainer], device: torch.device,
                     num_gpus: int, options: TrainingRunOptions) -> None:
     """
@@ -289,7 +368,7 @@ def launch_training(trainer_factory: Callable[[torch.device], nnUNetTrainer], de
             print(f"using port {port}")
             os.environ['MASTER_PORT'] = port  # str(port)
 
-        mp.spawn(run_intranode_ddp, args=(trainer_factory, num_gpus, options), nprocs=num_gpus, join=True)
+        spawn_forwarding_sigusr1(run_intranode_ddp, (trainer_factory, num_gpus, options), num_gpus)
 
 
 def trainer_from_args(dataset_name_or_id, configuration, fold, trainer_name, plans_identifier,

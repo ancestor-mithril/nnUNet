@@ -73,7 +73,7 @@ import itertools
 import os
 import time
 import weakref
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from concurrent.futures.process import BrokenProcessPool
 from threading import Thread
 from typing import Any, Callable, List, Optional, Sequence, Tuple, Union
@@ -107,7 +107,7 @@ AUTO_COMPILE_MAX_CASES = 4
 # printed by nnUNetv2_predict_streaming and written to the training log by streaming validation
 STREAMING_CITATION = ("Isensee, F., Wasserthal, J., Shiyam Sundar, L. K., Rokuss, M., Langenberg, M., "
                       "Ulrich Harsy, C., Happold, S. M., & Maier-Hein, K. H. (2026). Segment Everything, Materialize "
-                      "Nothing: Exact Streaming Inference for Many-Class 3D Segmentation. arXiv:XXXX.XXXXX.")
+                      "Nothing: Exact Streaming Inference for Many-Class 3D Segmentation. arXiv:2611.27630.")
 
 
 def _ring_segments(start: int, stop: int, capacity: int) -> List[Tuple[int, int, int, int]]:
@@ -243,6 +243,61 @@ def find_linear_head(network: torch.nn.Module) -> Tuple[Union[str, None], str]:
     return f'decoder.seg_layers.{len(decoder.seg_layers) - 1}', ''
 
 
+def default_single_case_threads() -> int:
+    """
+    CPU threads for loading and preprocessing a single case in the background: the physical cores where they can be
+    told apart (Linux with SMT on: half the logical CPUs), else every logical CPU. torch's OpenMP threads on every
+    logical CPU slowed the main thread (building the network, GPU warm-up) by ~1.6 s on a 16-core / 32-thread Ryzen 9
+    7950X while a CT was preprocessed in the background; with 16 they did not, and preprocessing was as fast.
+    """
+    n = os.cpu_count() or 1
+    try:
+        with open('/sys/devices/system/cpu/smt/active') as f:
+            if f.read().strip() == '1':
+                return max(1, n // 2)
+    except OSError:
+        pass
+    return n
+
+
+def _load_and_preprocess_single_case(load_fn: Optional[Callable], case: Any, plans_manager: PlansManager,
+                                     configuration_manager, dataset_json: dict, verbose: bool, threads: int):
+    """load_and_preprocess with `threads` CPU threads for torch and the data resampling (see
+    nnUNetPredictorStreaming._load_and_preprocess_single_case). Returns (data, properties, seconds)."""
+    t = time.perf_counter()
+    previous = torch.get_num_threads()
+    torch.set_num_threads(threads)
+    try:
+        preprocessor = configuration_manager.preprocessor_class(verbose=verbose)
+        data, properties = load_and_preprocess(load_fn, case, plans_manager, configuration_manager, dataset_json,
+                                               preprocessor, resampling_threads=threads)
+    finally:
+        torch.set_num_threads(previous)
+    return data, properties, time.perf_counter() - t
+
+
+def preprocess_single_case_in_background(case: Any, model_training_output_dir: str, configuration_name: str,
+                                         load_fn: Optional[Callable] = None, num_threads: Optional[int] = None,
+                                         verbose: bool = False) -> Future:
+    """
+    Start loading and preprocessing one case in a background thread before there is a predictor, from the model
+    folder's plans.json and dataset.json, so that it overlaps with building the network
+    (initialize_from_trained_model_folder). Hand the Future to predict_single_case_streaming(case, ...,
+    preprocessed=future) of a predictor initialized from the same folder, whose checkpoints were trained with
+    configuration_name: the case is preprocessed exactly as that predictor would (same function, plans and threads:
+    num_threads None means default_single_case_threads(), the predictor's default).
+    """
+    plans_manager = PlansManager(load_json(join(model_training_output_dir, 'plans.json')))
+    configuration_manager = plans_manager.get_configuration(configuration_name)
+    dataset_json = load_json(join(model_training_output_dir, 'dataset.json'))
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='nnunet_preprocessing')
+    try:
+        return pool.submit(_load_and_preprocess_single_case, load_fn, case, plans_manager, configuration_manager,
+                           dataset_json, verbose, num_threads or default_single_case_threads())
+    finally:
+        pool.shutdown(wait=False)  # the thread finishes the case; the Future stays valid
+
+
 class nnUNetPredictorStreaming(nnUNetPredictor):
     """
     A derivative of nnUNetPredictor that performs sliding-window prediction, resampling to the original
@@ -271,8 +326,9 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
     _ring_margin = 1
     # fused Triton kernels where available and kernels_selftest passes (private; tests switch them off for the reference)
     _use_triton_kernels = True
-    # CPU threads for torch resampling when a single case is preprocessed in this process (None: every core). Batch
-    # workers keep the plans' setting: there the workers run side by side.
+    # CPU threads for torch and the data resampling when a single case is preprocessed in this process (None:
+    # default_single_case_threads(), the physical cores). Batch workers keep the plans' setting: there the workers run
+    # side by side.
     single_case_preprocessing_threads: Optional[int] = None
     # save_probabilities (streaming_probabilities.py): <case>.b2nd instead of nnUNetPredictor's .npz; output planes
     # per chunk of the file (= per write) and blosc2 compression threads of its writer; storage dtype 'uint16' (default)
@@ -552,7 +608,7 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                                       export_fn: Optional[Callable] = None, export_kwargs: Optional[dict] = None,
                                       slab_axis: Union[int, None] = None, ring_dtype: torch.dtype = torch.half,
                                       on_error: str = 'raise', progress_callback: Optional[Callable] = None,
-                                      save_probabilities: bool = False):
+                                      save_probabilities: bool = False, preprocessed: Optional[Future] = None):
         """
         One case, entirely in this process - no worker pools to start: load_fn(case) (None: case is a list of image
         files, read with the plans' reader) and nnU-Net's preprocessing, the streaming GPU pass, then
@@ -566,6 +622,8 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
         they run in the worker processes).
         save_probabilities: also write the probabilities to output + '.b2nd' (+ '_properties.json'; output must be a
         str) from the GPU pass, plane by plane (streaming_probabilities.py); 'predict' then includes writing them.
+        preprocessed: the Future of preprocess_single_case_in_background(case, ...), if the caller started loading and
+        preprocessing this case before initializing the predictor; it is used instead of loading the case here.
         """
         assert on_error in ('raise', 'skip'), f"on_error must be 'raise' or 'skip', got {on_error!r}"
         self._check_probability_outputs(save_probabilities, [output])
@@ -578,7 +636,8 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
             # GIL, torch resampling gets every core) while this thread gets the GPU ready (warm_up: it has to be the
             # thread that runs the network). The GPU pass starts when both are done.
             with ThreadPoolExecutor(max_workers=1, thread_name_prefix='nnunet_preprocessing') as background:
-                loading = background.submit(self._load_and_preprocess_single_case, load_fn, case)
+                loading = preprocessed if preprocessed is not None else \
+                    background.submit(self._load_and_preprocess_single_case, load_fn, case)
                 stage = 'predict'
                 t = time.perf_counter()
                 with self._quiet():
@@ -621,17 +680,9 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
         its own operations and torch resampling. The CLIs set one torch thread on CUDA for the GPU loop; torch's OpenMP
         thread count is per thread once set, so raising it here leaves that thread alone. Returns (data, properties,
         seconds)."""
-        t = time.perf_counter()
-        threads = self.single_case_preprocessing_threads or os.cpu_count()
-        previous = torch.get_num_threads()
-        torch.set_num_threads(threads)
-        try:
-            preprocessor = self.configuration_manager.preprocessor_class(verbose=self.verbose_preprocessing)
-            data, properties = load_and_preprocess(load_fn, case, self.plans_manager, self.configuration_manager,
-                                                   self.dataset_json, preprocessor, resampling_threads=threads)
-        finally:
-            torch.set_num_threads(previous)
-        return data, properties, time.perf_counter() - t
+        return _load_and_preprocess_single_case(load_fn, case, self.plans_manager, self.configuration_manager,
+                                                self.dataset_json, self.verbose_preprocessing,
+                                                self.single_case_preprocessing_threads or default_single_case_threads())
 
     @torch.inference_mode()
     def warm_up(self, ring_dtype: torch.dtype = torch.half):
@@ -640,10 +691,14 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
         fold's weights on the device, one forward pass on a zero patch through the same call as the streaming pass (CUDA
         kernels load; cuDNN finds its execution plans, which it caches per thread - so this has to run in the thread
         that runs the network later; a compiled network compiles here), the Gaussian tile weighting (cached), the
-        feature ring's output layer (cuBLAS) and the streaming kernels' self-test. The forward's memory stays in the allocator's cache for the first case. The
-        single-case path runs this while the case is preprocessed in a background thread, the batch path while its
-        workers start. Costs one patch of GPU time. CUDA and 3d configurations only (elsewhere a no-op); call after
-        _prepare_standalone_inference.
+        feature ring's output layer (cuBLAS) and the streaming kernels' self-test. The single-case path runs this while
+        the case is preprocessed in a background thread, the batch path while its workers start. Costs one patch of GPU
+        time. CUDA and 3d configurations only (elsewhere a no-op); call after _prepare_standalone_inference.
+        The forward's memory goes back to the device at the end (empty_cache). Kept in the allocator's cache, it was
+        held through the whole CPU phase that follows, once per case where cases are predicted one call at a time
+        (as the model hub does): 3.9 GB of a ResEnc L model's 4.3 GB on an RTX 4090 while the GPU waited for
+        preprocessing. Allocating it again for the first patch costs nothing measurable (GPU pass per case unchanged,
+        peak 0.2 GB lower), and the predictions are identical.
         """
         if self.device.type != 'cuda' or len(self.configuration_manager.patch_size) != 3:
             return
@@ -664,6 +719,7 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
         self._streaming_kernels(ring_dtype)                  # their self-test, once per process
         del x, out
         torch.cuda.synchronize(self.device)
+        empty_cache(self.device)                             # see the docstring
 
     @torch.inference_mode()
     def predict_cases_streaming(self, cases: Sequence[Any], load_fn: Optional[Callable] = None,
@@ -880,7 +936,9 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
         unpickled whole to read its metadata, so .pth weights are loaded right away.
         """
         # nnUNetTrainer.build_network_architecture is exactly this call; importing the trainer module would pull in
-        # the training stack (losses -> torch._dynamo, ~0.4 s per process) for nothing
+        # the training stack (losses -> torch._dynamo, ~0.4 s per process) for nothing. allow_init=False: the
+        # checkpoint's weights replace the initialization before the network ever runs, and the He initialization
+        # takes ~1 s on a ResEnc L (1.29 -> 0.31 s for build + load)
         from nnunetv2.utilities.get_network_from_plans import get_network_from_plans
 
         with self._quiet():
@@ -921,7 +979,7 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
             network = get_network_from_plans(configuration_manager.network_arch_class_name,
                                              configuration_manager.network_arch_init_kwargs,
                                              configuration_manager.network_arch_init_kwargs_req_import,
-                                             num_input_channels, num_output_channels, allow_init=True,
+                                             num_input_channels, num_output_channels, allow_init=False,
                                              deep_supervision=False)
             self.manual_initialization(network, plans_manager, configuration_manager, parameters, dataset_json,
                                        trainer_name, inference_allowed_mirroring_axes)
@@ -1248,7 +1306,8 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
         self.network = self.network.to(device).eval()
         num_folds = len(self.list_of_parameters)
         # feature ring (detach_head): the network returns its last features, the ring holds one block of them per fold
-        # and the output layers are applied per finished source slice (head_logits)
+        # and the stacked output layer is applied per target plane to the normalized, resampled features (linear, so
+        # equal to resampling the logits up to rounding): inside the fused emit kernel, or after the torch emit
         fr = self._detached_head
         if fr is not None and fr['network'] is not unwrap_network(self.network):
             fr = None
@@ -1352,25 +1411,6 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                 region_labels = torch.tensor(lm.regions_class_order, dtype=torch.int32, device=device) \
                     if has_regions else None
 
-            head_cache = {}
-
-            def head_logits(src_idx_pad: int):
-                """Feature ring: (W f + b n, n) of one finished source slice in fp32 (f = weighted feature sums of all
-                folds, n = weight sum; _stacked_head), i.e. the logit ring's un-normalized slice. Cached for the (at
-                most two) slices still in use."""
-                cached = head_cache.get(src_idx_pad)
-                if cached is None:
-                    for k in [kk for kk in head_cache if kk < src_idx_pad - 1]:
-                        del head_cache[k]
-                    slot = src_idx_pad % ring_capacity
-                    f = ring[:, slot, cross0_crop, cross1_crop].float()                # (K * F, cs0, cs1)
-                    n = ring_npred[slot, cross0_crop, cross1_crop].float().contiguous()       # (cs0, cs1)
-                    with torch.autocast(device.type, enabled=False):
-                        lg = torch.mm(head_W, f.reshape(f.shape[0], -1)).view(head_W.shape[0], *n.shape)
-                    lg += head_b[:, None, None] * n
-                    cached = head_cache[src_idx_pad] = (lg, n)
-                return cached
-
             def get_inplane(src_idx_unpadded: int) -> torch.Tensor:
                 cached = inplane_cache.get(src_idx_unpadded)
                 if cached is not None:
@@ -1380,9 +1420,9 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                     logit_slice = ring[:, slot, cross0_crop, cross1_crop]         # (C, cs0, cs1)
                     npred_slice = ring_npred[slot, cross0_crop, cross1_crop]      # (cs0, cs1)
                     normalized = (logit_slice / npred_slice).float()              # divide in ring dtype, then upcast
-                else:
-                    lg, n = head_logits(src_idx_unpadded + pad_off)
-                    normalized = lg / n
+                else:                                  # feature ring: the features, normalized in fp32
+                    normalized = ring[:, slot, cross0_crop, cross1_crop].float() / \
+                        ring_npred[slot, cross0_crop, cross1_crop].float()
                 if cross_sel is not None:
                     # separate-z axis in the cross-section: select first, then bilinear is linear along the other
                     # cross axis and an exact identity along this one (its size already is the target size)
@@ -1412,8 +1452,16 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                             s1 = (i1 + pad_off) % ring_capacity
                             l0, l1 = ring[:, s0, cross0_crop, cross1_crop], ring[:, s1, cross0_crop, cross1_crop]
                             n0, n1 = ring_npred[s0, cross0_crop, cross1_crop], ring_npred[s1, cross0_crop, cross1_crop]
-                        else:                                            # fp32 logits of the two source slices
-                            (l0, n0), (l1, n1) = head_logits(i0 + pad_off), head_logits(i1 + pad_off)
+                        else:                                            # feature ring: the head is in the kernel
+                            s0 = (i0 + pad_off) % ring_capacity
+                            s1 = (i1 + pad_off) % ring_capacity
+                            _sk.emit_features(ring[:, s0, cross0_crop, cross1_crop],
+                                              ring[:, s1, cross0_crop, cross1_crop],
+                                              ring_npred[s0, cross0_crop, cross1_crop],
+                                              ring_npred[s1, cross0_crop, cross1_crop], head_W, head_b, w, i1 != i0,
+                                              tab_c0, tab_c1, out_seg_canonical[j], region_labels)
+                            j += 1
+                            continue
                         if region_labels is None:
                             _sk.emit_argmax(l0, l1, n0, n1, w, i1 != i0, tab_c0, tab_c1, out_seg_canonical[j])
                         else:
@@ -1424,6 +1472,13 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                     sl0 = get_inplane(i0)
                     sl1 = get_inplane(i1) if i1 != i0 else sl0
                     out_float = sl0 if i1 == i0 else (1.0 - w) * sl0 + w * sl1
+                    if fr is not None:                                   # features -> logits (linear output layer)
+                        if use_kernels:                                  # emit_features' order: same segmentation
+                            out_float = _sk.head_apply(out_float, head_W, head_b)
+                        else:
+                            with torch.autocast(device.type, enabled=False):
+                                out_float = torch.mm(head_W, out_float.reshape(out_float.shape[0], -1)).view(
+                                    head_W.shape[0], *out_float.shape[1:]) + head_b[:, None, None]
                     out_seg_canonical[j] = self._reduce_to_seg(out_float, out_torch_dtype)
                     if probability_writer is not None:
                         probability_writer.put(j, out_float)
@@ -1500,7 +1555,7 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                       f'{torch.cuda.max_memory_allocated(device) / 1024 ** 3:.3f} GB')
 
             # no empty_cache per case: the next case reuses the cached blocks (_cache_emptied_after)
-            del ring, ring_npred, inplane_cache, head_cache, data
+            del ring, ring_npred, inplane_cache, data
 
         # ---- back to xyz order, revert cropping, revert transpose ----
         seg_xyz = np.transpose(out_seg_canonical.cpu().numpy(), inv_perm)         # (tx, ty, tz) == target_shape
