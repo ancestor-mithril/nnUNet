@@ -1,4 +1,5 @@
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from typing import Union, Tuple, List
 
@@ -8,6 +9,36 @@ from batchgenerators.augmentations.utils import resize_segmentation, SEG_TIEBREA
 from scipy.ndimage import map_coordinates
 from skimage.transform import resize
 from nnunetv2.configuration import ANISO_THRESHOLD
+from nnunetv2.preprocessing.resampling.seg_corner_resampling import resize_segmentation_corners, \
+    resize_segmentation_supported
+from nnunetv2.preprocessing.resampling.spline_resampling import MAX_THREADS, resize_order3
+
+
+def _resize_data(image: np.ndarray, new_shape, order: int, num_threads: int = 1):
+    """
+    skimage's resize(image, new_shape, order, mode='edge', anti_aliasing=False). Order 3 on float32 (what the plans
+    use for images) goes through spline_resampling, which computes the same values several times faster, in
+    num_threads threads.
+    """
+    if order == 3 and image.dtype == np.float32 and image.size > 0:
+        return resize_order3(image, new_shape, num_threads)
+    return resize(image, new_shape, order, mode='edge', anti_aliasing=False)
+
+
+def _resize_segmentation(segmentation: np.ndarray, new_shape, order: int, *, seg_tiebreak: str = 'nearest'):
+    """
+    batchgenerators' resize_segmentation, bit-identical. At order 1 (what the plans use for segmentations) with
+    enough labels it goes through seg_corner_resampling, which makes one skimage resize per colour of labels instead
+    of one per label (see there).
+    """
+    if order == 1 and segmentation.size > 0:
+        # resample_torch's unique_labels: the same values and dtype as batchgenerators', but 7x faster on float label
+        # maps, so a map that then stays on resize_segmentation (which computes them again) loses little
+        from nnunetv2.preprocessing.resampling.resample_torch import unique_labels
+        labels = unique_labels(torch.from_numpy(segmentation)).numpy()
+        if resize_segmentation_supported(segmentation, labels, new_shape):
+            return resize_segmentation_corners(segmentation, new_shape, seg_tiebreak, labels)
+    return resize_segmentation(segmentation, new_shape, order, seg_tiebreak=seg_tiebreak)
 
 
 def get_do_separate_z(spacing: Union[Tuple[float, ...], List[float], np.ndarray], anisotropy_threshold=ANISO_THRESHOLD):
@@ -95,9 +126,11 @@ def resample_data_or_seg_to_shape(data: Union[torch.Tensor, np.ndarray],
                                   order: int = 3, order_z: int = 0,
                                   force_separate_z: Union[bool, None] = False,
                                   separate_z_anisotropy_threshold: float = ANISO_THRESHOLD,
-                                  *, seg_tiebreak: str = 'nearest'):
+                                  *, seg_tiebreak: str = 'nearest', num_threads: int = 1):
     """
     needed for segmentation export. Stupid, I know
+    num_threads: CPU threads for resampling images (not segmentations); the result does not depend on it. Inference
+    of a single case sets it (streaming_pipeline.with_resampling_threads); preprocessing workers keep 1.
     """
     if isinstance(data, torch.Tensor):
         data = data.numpy()
@@ -109,18 +142,16 @@ def resample_data_or_seg_to_shape(data: Union[torch.Tensor, np.ndarray],
         assert data.ndim == 4, "data must be c x y z"
 
     data_reshaped = resample_data_or_seg(data, new_shape, is_seg, axis, order, do_separate_z, order_z=order_z,
-                                         seg_tiebreak=seg_tiebreak)
+                                         seg_tiebreak=seg_tiebreak, num_threads=num_threads)
     return data_reshaped
 
 
-# Report: /home/isensee/git_repos/random_projects/projects/2026-09_preprocessing_io_speedups/REPORT.md
 # The order_z == 0 gather and the float32 working precision below are bit-identical to the old
-# coordinate-map implementation (nnunetv2/tests/test_resampling.py). The report has the diagnosis of
-# the Dataset003 "hang" they fixed, and the THP/compaction mechanism that was never ruled out.
+# coordinate-map implementation (nnunetv2/tests/test_resampling.py).
 def resample_data_or_seg(data: np.ndarray, new_shape: Union[Tuple[float, ...], List[float], np.ndarray],
                          is_seg: bool = False, axis: Union[None, int] = None, order: int = 3,
                          do_separate_z: bool = False, order_z: int = 0, dtype_out = None,
-                         *, seg_tiebreak: str = 'nearest'):
+                         *, seg_tiebreak: str = 'nearest', num_threads: int = 1):
     """
     separate_z=True will resample with order 0 along z
     :param data:
@@ -135,6 +166,8 @@ def resample_data_or_seg(data: np.ndarray, new_shape: Union[Tuple[float, ...], L
     'nearest' takes the nearest neighbour label, which is the only choice that is a function of the
     geometry rather than of the label values; 'lowest' and 'highest' keep the smallest or largest label.
     See batchgenerators.augmentations.utils.resize_segmentation.
+    :param num_threads: CPU threads for images (is_seg False): order 3 resampling in parallel, and the slices of the
+    separate-z path in parallel. The result does not depend on it.
     :return:
     """
     assert data.ndim == 4, "data must be (c, x, y, z)"
@@ -144,11 +177,12 @@ def resample_data_or_seg(data: np.ndarray, new_shape: Union[Tuple[float, ...], L
         raise ValueError(f'unknown seg_tiebreak: {seg_tiebreak}. Must be one of {SEG_TIEBREAKS}')
 
     if is_seg:
-        resize_fn = resize_segmentation
+        resize_fn = _resize_segmentation
         kwargs = {'seg_tiebreak': seg_tiebreak}
     else:
-        resize_fn = resize
-        kwargs = {'mode': 'edge', 'anti_aliasing': False}
+        resize_fn = _resize_data
+        kwargs = {}
+    num_threads = 1 if is_seg else max(1, num_threads)
     shape = np.array(data[0].shape)
     new_shape = np.array(new_shape)
     if dtype_out is None:
@@ -176,13 +210,20 @@ def resample_data_or_seg(data: np.ndarray, new_shape: Union[Tuple[float, ...], L
                 tmp = deepcopy(new_shape)
                 tmp[axis] = shape[axis]
                 reshaped_here = np.zeros(tmp, dtype=data.dtype)
-                for slice_id in range(shape[axis]):
+
+                def resize_slice(slice_id, c=c, reshaped_here=reshaped_here):
                     if axis == 0:
                         reshaped_here[slice_id] = resize_fn(data[c, slice_id], new_shape_2d, order, **kwargs)
                     elif axis == 1:
                         reshaped_here[:, slice_id] = resize_fn(data[c, :, slice_id], new_shape_2d, order, **kwargs)
                     else:
                         reshaped_here[:, :, slice_id] = resize_fn(data[c, :, :, slice_id], new_shape_2d, order, **kwargs)
+                if num_threads > 1:  # slices are independent; each writes its own
+                    with ThreadPoolExecutor(min(num_threads, MAX_THREADS)) as pool:
+                        list(pool.map(resize_slice, range(shape[axis])))
+                else:
+                    for slice_id in range(shape[axis]):
+                        resize_slice(slice_id)
                 if shape[axis] != new_shape[axis]:
                     if order_z == 0:
                         # Only `axis` still differs in length: the loop above already brought the two
@@ -228,8 +269,9 @@ def resample_data_or_seg(data: np.ndarray, new_shape: Union[Tuple[float, ...], L
                 else:
                     reshaped_final[c] = reshaped_here
         else:
+            whole_volume_kwargs = kwargs if is_seg else {'num_threads': num_threads}
             for c in range(data.shape[0]):
-                reshaped_final[c] = resize_fn(data[c], new_shape, order, **kwargs)
+                reshaped_final[c] = resize_fn(data[c], new_shape, order, **whole_volume_kwargs)
         return reshaped_final
     else:
         # print("no resampling necessary")

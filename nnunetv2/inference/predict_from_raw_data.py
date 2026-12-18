@@ -193,7 +193,18 @@ class nnUNetPredictor(object):
         trainer_class = recursive_find_trainer_class_by_name(trainer_name)
         num_output_channels = plans_manager.get_label_manager(dataset_json).num_segmentation_heads
         sig = inspect.signature(trainer_class.build_network_architecture)
-        if 'plans_manager' in sig.parameters:
+        from nnunetv2.training.nnUNetTrainer.nnUNetTrainer import nnUNetTrainer  # imported with trainer_class anyway
+        if trainer_class.build_network_architecture is nnUNetTrainer.build_network_architecture:
+            # the trainer builds the plans' network as nnUNetTrainer does; without its random (He) initialization,
+            # which the checkpoint's weights replace below (~0.9 s for a ResEnc L). initialize only sets weights
+            # that are in the checkpoint. Trainers with their own build_network_architecture keep it.
+            from nnunetv2.utilities.get_network_from_plans import get_network_from_plans
+            network = get_network_from_plans(configuration_manager.network_arch_class_name,
+                                             configuration_manager.network_arch_init_kwargs,
+                                             configuration_manager.network_arch_init_kwargs_req_import,
+                                             num_input_channels, num_output_channels, allow_init=False,
+                                             deep_supervision=False)
+        elif 'plans_manager' in sig.parameters:
             network = trainer_class.build_network_architecture(
                 plans_manager, configuration_manager,
                 num_input_channels, num_output_channels,
@@ -409,8 +420,8 @@ class nnUNetPredictor(object):
         This is nnU-Net's default function for making predictions. It works best for batch predictions
         (predicting many images at once).
         """
-        assert part_id <= num_parts, ("Part ID must be smaller than num_parts. Remember that we start counting with 0. "
-                                      "So if there are 3 parts then valid part IDs are 0, 1, 2")
+        assert 0 <= part_id < num_parts, ("Part ID must be smaller than num_parts. Remember that we start counting with "
+                                          "0. So if there are 3 parts then valid part IDs are 0, 1, 2")
         if isinstance(output_folder_or_list_of_truncated_output_files, str):
             output_folder = output_folder_or_list_of_truncated_output_files
         elif isinstance(output_folder_or_list_of_truncated_output_files, list):
@@ -904,10 +915,14 @@ class nnUNetPredictor(object):
                            output_folder_or_list_of_truncated_output_files: Union[str, None, List[str]],
                            save_probabilities: bool = False,
                            overwrite: bool = True,
-                           folder_with_segs_from_prev_stage: str = None):
+                           folder_with_segs_from_prev_stage: str = None,
+                           num_parts: int = 1,
+                           part_id: int = 0):
         """
         Just like predict_from_files but doesn't use any multiprocessing. Slow, but sometimes necessary
         """
+        assert 0 <= part_id < num_parts, ("Part ID must be smaller than num_parts. Remember that we start counting with "
+                                          "0. So if there are 3 parts then valid part IDs are 0, 1, 2")
         if isinstance(output_folder_or_list_of_truncated_output_files, str):
             output_folder = output_folder_or_list_of_truncated_output_files
         elif isinstance(output_folder_or_list_of_truncated_output_files, list):
@@ -944,7 +959,7 @@ class nnUNetPredictor(object):
         list_of_lists_or_source_folder, output_filename_truncated, seg_from_prev_stage_files = \
             self._manage_input_and_output_lists(list_of_lists_or_source_folder,
                                                 output_folder_or_list_of_truncated_output_files,
-                                                folder_with_segs_from_prev_stage, overwrite, 0, 1,
+                                                folder_with_segs_from_prev_stage, overwrite, part_id, num_parts,
                                                 save_probabilities)
         if len(list_of_lists_or_source_folder) == 0:
             return
@@ -1216,7 +1231,9 @@ def predict_entry_point():
         print("Running in non-multiprocessing mode")
         predictor.predict_from_files_sequential(args.i, args.o, save_probabilities=args.save_probabilities,
                                                 overwrite=not args.continue_prediction,
-                                                folder_with_segs_from_prev_stage=args.prev_stage_predictions)
+                                                folder_with_segs_from_prev_stage=args.prev_stage_predictions,
+                                                num_parts=args.num_parts,
+                                                part_id=args.part_id)
 
     else:
 

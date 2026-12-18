@@ -1,5 +1,34 @@
 # Changes that affect custom trainers
 
+## The default reader reorients to RAS: `SimpleITKIOWithReorient`
+
+`SimpleITKIOWithReorient` now comes before `SimpleITKIO` in `LIST_OF_IO_CLASSES`, so
+`determine_reader_writer_from_file_ending` and `determine_reader_writer_from_dataset_json` return it for .nii.gz, .nrrd,
+.mha and the other SimpleITK formats (unless dataset.json names a reader). Code that reads images with the reader they
+return gets arrays in RAS orientation, not in stored array order. Both functions take a new argument `io_classes`;
+`io_classes=LIST_OF_IO_CLASSES_BEFORE_2_9` gives the old order and with it `SimpleITKIO`.
+
+- The dataset fingerprint has a new key `image_reader_writer`, the reader it was extracted with.
+  `ExperimentPlanner.determine_reader_writer` returns that reader. For a fingerprint without the key (extracted
+  before 2.9.0) it chooses with `LIST_OF_IO_CLASSES_BEFORE_2_9`. If the reader it would choose now differs from the
+  fingerprint's (dataset.json changed), it raises an error that asks to extract the fingerprint again. Planners that
+  override `determine_reader_writer` are not affected.
+- `SimpleITKIOWithReorient` reads images that are not 3D (2D images, and 4D images that hold several channels) as
+  `SimpleITKIO` does, instead of raising an error. Their `properties['sitk_stuff']['original_orientation']` is
+  `None`, and `write_seg` writes them without reorientation.
+- `ensemble_folders` and `ensemble_crossvalidations` raise an error if the `plans.json` files of the folders name
+  different image readers.
+
+## `-num_gpus X`: the launcher passes SIGUSR1 on to its workers
+
+The process that `nnUNetv2_train -num_gpus X` starts spawns one worker per GPU. It used to have no `SIGUSR1` handler,
+so the signal terminated it, and its workers died with it before they could write a checkpoint. It now passes the
+signal on to the workers (`spawn_forwarding_sigusr1` in `nnunetv2/run/run_training.py`), so signalling the launcher,
+or every process of the job, stops the training gracefully like signalling a worker does. The workers start with
+`SIGUSR1` ignored until `nnUNetTrainer.__init__` installs its handler. A custom trainer that installs no handler
+(overriding `_install_exit_signal_handler`) now ignores `SIGUSR1` in `-num_gpus` runs, where the signal used to kill
+the worker. Nothing changes for single-GPU training and `torchrun`.
+
 ## DDP: W&B runs on global rank 0 only
 
 With `nnUNet_wandb_enabled=1`, `nnUNetTrainer` now creates the W&B logger on global rank 0 only
@@ -92,43 +121,22 @@ size and speed) plus `<case>_properties.json`; see
 nnU-Net now requires `blosc2>=4.15.0` (was `>=4.1.0`): it writes these files 2-3x faster than 4.14.1. blosc2 needs
 Python 3.11 or newer since 4.4.1, so nnU-Net now requires Python >= 3.11 (was 3.10).
 
-## Training patches of small cases move: a minimum range of patch positions along every axis
+## Foreground training patches are always centered on a foreground voxel
 
-`nnUNetDataLoader.get_bbox` draws patch positions only where the final patch lies inside the case, and pads a case
-that is smaller than the patch on both sides, centered. Up to 2.8.1, foreground patches were clamped to that range at
-the lower border only (GitHub PR #3033): near the upper border they reached into the padding, and a case smaller than
-the patch was pushed off-center in foreground patches. With that fixed (clamped at both borders), a case smaller than
-the patch sat at exactly the same place in every training sample, because all spatial augmentation acts about the
-patch center, and a case only a little larger than the patch hardly moved. The network can then tie its decisions to
-positions in the patch. That cost Dice on datasets with such cases.
+`nnUNetDataLoader.get_bbox` centers a foreground patch on a randomly chosen foreground voxel. Up to 2.8.1 it then moved
+the patch so that it did not reach past the lower border of the case, but not at the upper border (reported in GitHub PR
+#3033). Now the patch is not moved at all. Near the border of a case it reaches into the padding, at both borders alike.
+With an ignore label, this also holds for the patches that are centered on an annotated voxel. Random patches are placed
+as before: inside the case, and centered on cases that are smaller than the patch. Both the training and the validation
+dataloader do this.
 
-Now, in half of the samples where it changes anything, the final patch can move by at least half its size along every
-axis: where the range of positions inside the case is shorter than `final_patch_size // 2` (cases smaller than, as
-large as, or up to 1.5 times the patch along an axis), it is widened to that, equally on both sides, and the patch
-reaches into the padding. The other half of those samples are placed as before, inside the case and with small cases
-centered, as at inference. Cases at least 1.5 times the patch are sampled as before. One random decision per sample,
-for all axes at once. This holds for random and foreground patches, in the training and validation dataloaders. The
-slice axis of 2D configurations (final patch size 1) is unchanged.
+We compared this with two alternatives in 5-fold cross-validation on 9 datasets (ResEnc-L, 3d_fullres, one training per
+fold). Mean foreground Dice was 0.8266, against 0.8246 with the placement of 2.8.1. That difference is not statistically
+significant. Keeping foreground patches inside the case at both borders gave 0.8234. 2d and 3d_lowres use the same code
+but were not measured.
 
-Measured with ResEnc-L, 3d_fullres, 5-fold cross-validation, against the fix above alone:
-
-- Widening in every sample: ACDC +0.0060 and Prostate +0.0153 foreground Dice, better on every fold of both; over the
-  9 datasets of the benchmark other than Colon +0.0034 on average and better on 8; no dataset worse beyond run-to-run noise
-  (BraTS -0.0011).
-- Widening in half of the samples (the default): on ACDC as good (+0.0058, -0.0002 against widening every sample) and
-  on BraTS as well (-0.0003); on Prostate better (+0.0240, +0.0087 against widening every sample, 4 of 5 folds), most
-  on the cases that are exactly the patch size, which widening in every sample always cut short. On the other 7
-  datasets half the samples lie between the two settings above, which were equivalent there.
-
-Against earlier runs with the lower-border clamp, the fix alone was -0.003 on ACDC and -0.010 on Prostate; with the
-minimum range both end above those runs. 2d and 3d_lowres use the same code but were not measured.
-
-`nnUNetDataLoader` has two new keyword arguments: `min_patch_range_div` (default 2; the minimum range per axis is
-`final_patch_size // min_patch_range_div`, kept in `self.min_patch_range`) and `min_patch_range_p` (default 0.5; the
-probability with which it is applied to a sample it would change; 1 applies it to every such sample).
-`min_patch_range_div=None` keeps patches inside the case and centers small cases, as with the fix alone. Custom
-trainers that build `nnUNetDataLoader` get the new defaults; a subclass that overrides `get_bbox` without calling it
-keeps its own placement.
+The arguments of `nnUNetDataLoader` and `get_bbox` are unchanged. A subclass that overrides `get_bbox` without calling
+it keeps its own placement.
 
 ## Progressive growing of patch size: `PGPSEfficiencyMixin` and trainers that use it
 

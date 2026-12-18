@@ -36,6 +36,7 @@ Useful entry points:
 - Dataset preparation: [Prepare a dataset](documentation/how-to/prepare-a-dataset.md)
 - Training workflow: [Train models](documentation/how-to/train-models.md)
 - Inference workflow: [Run inference](documentation/how-to/run-inference.md)
+- Pretrained models: [Use the model hub](documentation/how-to/use-the-model-hub.md)
 - Many classes or very large images: [Memory-efficient (streaming) inference](documentation/how-to/run-inference-streaming.md)
 - Recommended residual encoder presets: [Residual Encoder Presets in nnU-Net](documentation/resenc_presets.md)
 - Finetuning from nnssl self-supervised checkpoints: [Finetune from nnssl checkpoints](documentation/finetuning_from_nnssl_checkpoints.md)
@@ -69,14 +70,14 @@ If you use [streaming inference](documentation/how-to/run-inference-streaming.md
 ```text
 Isensee, F., Wasserthal, J., Shiyam Sundar, L. K., Rokuss, M., Langenberg, M., Ulrich Harsy, C., Happold, S. M., &
 Maier-Hein, K. H. (2026). Segment Everything, Materialize Nothing: Exact Streaming Inference for Many-Class 3D
-Segmentation. arXiv:XXXX.XXXXX.
+Segmentation. arXiv:2611.27630.
 ```
 
 ## Project Notes
 
 - nnU-Net v2 is a complete reimplementation of the original nnU-Net with improved code structure and extensibility.
 - Not every dataset creates every configuration. For example, the cascade is only generated when the dataset characteristics justify it.
-- Detailed historical changes are summarized in [What is different in v2?](documentation/changelog.md).
+- The release history is in [CHANGELOG.md](CHANGELOG.md). Changes that affect custom trainers are described in [Changes for custom trainers](documentation/changes-for-custom-trainers.md), which also summarizes [what is different in v2](documentation/changes-for-custom-trainers.md#what-is-different-in-v2).
 
 # Acknowledgements
 <img src="documentation/assets/HI_Logo.png" height="100px" />
