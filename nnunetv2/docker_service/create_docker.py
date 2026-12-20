@@ -33,6 +33,7 @@ ENV IGNORE_INF=0
 ENV PERF_LOGGER=1
 ENV num_val_iterations_per_epoch=1
 ENV nn_resampling_nn=0
+ENV nnUNet_n_proc_DA=10
 
 ENV nnUNet_raw=/app/nnUNet_raw
 ENV nnUNet_results=/app/nnUNet_results
