@@ -2,6 +2,8 @@ import argparse
 import glob
 import json
 import os
+import random
+import shlex
 import subprocess
 import time
 from collections import defaultdict
@@ -98,6 +100,53 @@ def run_validation_in_parts(command, envs, num_parts, start_delay_s=2.0):
     if not failed:
         print(f"All {num_parts} validation parts finished")
     return not failed
+
+
+def select_benchmark_cases(images_tr, num_cases=10, seed=12345):
+    """num_cases random images of images_tr. Seeded: every model and every rerun is benchmarked on the same cases."""
+    files = sorted(glob.glob(os.path.join(images_tr, "*_0000.nii.gz")))
+    if len(files) == 0:
+        raise FileNotFoundError(f"Found no _0000.nii.gz files in {images_tr}")
+    return sorted(random.Random(seed).sample(files, min(num_cases, len(files))))
+
+
+def run_benchmark(files, fold, step_size, device, output_file):
+    """
+    Runs nnUNetv2_benchmark on files. Its output goes to the console and to output_file. output_file is only created
+    when the benchmark succeeds (written as .partial and renamed), so it doubles as the "done" marker.
+    """
+    envs = {
+        "USE_HALF": "1",
+        "CUDA_VISIBLE_DEVICES": str(device),
+        "PYTHONUNBUFFERED": "1",  # its output is piped: without this, the console would see it in delayed blocks
+        **os.environ,
+    }
+    command = (
+        f"nnUNetv2_benchmark "
+        f"-i {' '.join(shlex.quote(f) for f in files)} "
+        f"-d {envs['nnUNet_dataset']} "
+        f"-p {envs['nnUNet_plans']} "
+        f"-tr {envs['nnUNet_trainer']} "
+        f"-c {envs['nnUNet_conf']} "
+        f"-f {fold} "
+        f"-step_size {step_size} "
+    ).strip()
+    print("Running command:", command)
+    partial_file = output_file + ".partial"
+    with open(partial_file, "w") as log_file:
+        log_file.write(f"Command: {command}\n")
+        process = subprocess.Popen(command, env=envs, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   text=True, bufsize=1)
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            log_file.write(line)
+        return_code = process.wait()
+    if return_code != 0:
+        print(f"Benchmark failed with exit code {return_code}. Its output is in {partial_file}")
+        return False
+    os.replace(partial_file, output_file)
+    print(f"Benchmark written to {output_file}")
+    return True
 
 
 def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda: bool = False, device_index: int = 0,
@@ -714,6 +763,7 @@ def validate(args):
     for step_size, other in [
         (0.5, None),  # Must be first
         (0.5, "train"),
+        (0.5, "benchmark_1"),  # last: runs alone on the GPU, after the validation parts finished
         # (0.5, "dilate_tromb"),
         # (0.35, None),
         # (0.45, None),
@@ -728,6 +778,19 @@ def validate(args):
             if other is not None:
                 return f"{name}_{other}"
             return name
+
+        if other == "benchmark_1":
+            save_folder = os.path.join(fold_path, "validation")
+            os.makedirs(save_folder, exist_ok=True)
+            benchmark_path = os.path.join(save_folder, f"{format_name('benchmarking', step_size, None)}.txt")
+            if os.path.isfile(benchmark_path):
+                print(f"Benchmark already done for {step_size}: {benchmark_path}")
+                continue
+            benchmark_files = select_benchmark_cases(os.path.join(raw_path, "imagesTr"), num_cases=10)
+            # a failed benchmark does not stop the validation: no benchmarking.txt is written, so it reruns next time
+            if not run_benchmark(benchmark_files, args.fold, step_size, args.device, benchmark_path):
+                print("Benchmark failed. Check the logs above for the error")
+            continue
 
         validation_path_name = format_name("validation", step_size, other)
         validation_path = os.path.join(fold_path, validation_path_name)
