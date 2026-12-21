@@ -1638,6 +1638,18 @@ class nnUNetTrainer(object):
             tr_keys, val_keys = self.do_split()
             if on_train:
                 val_keys = tr_keys
+            # several independent `--val` processes can share the cases: process VAL_PART_ID of VAL_NUM_PARTS
+            # predicts every VAL_NUM_PARTS-th case. Whoever starts them computes the metrics once all are done
+            val_num_parts = int(os.getenv("VAL_NUM_PARTS", "1"))
+            val_part_id = int(os.getenv("VAL_PART_ID", "0"))
+            if val_num_parts > 1:
+                if self.is_ddp:
+                    raise RuntimeError("VAL_NUM_PARTS > 1 cannot be combined with DDP, which splits the cases itself")
+                if not 0 <= val_part_id < val_num_parts:
+                    raise ValueError(f"VAL_PART_ID must be in [0, {val_num_parts - 1}], got {val_part_id}")
+                val_keys = val_keys[val_part_id::val_num_parts]
+                self.print_to_log_file(f"Validation part {val_part_id + 1}/{val_num_parts}: {len(val_keys)} cases",
+                                       also_print_to_console=True)
             if self.is_ddp:
                 last_barrier_at_idx = len(val_keys) // dist.get_world_size() - 1
 
@@ -1726,7 +1738,12 @@ class nnUNetTrainer(object):
             if self.is_ddp:
                 dist.barrier()
 
-            if self.local_rank == 0:
+            if val_num_parts > 1:
+                # the other parts may still be writing into validation_output_folder: metrics here would cover only
+                # some cases, and the parts would race for summary.json
+                self.print_to_log_file(f"Validation part {val_part_id + 1}/{val_num_parts} complete. Metrics are "
+                                       f"not computed for a single part", also_print_to_console=True)
+            elif self.local_rank == 0:
                 metrics = compute_metrics_on_folder(join(self.preprocessed_dataset_folder_base, 'gt_segmentations'),
                                                     validation_output_folder,
                                                     join(validation_output_folder, 'summary.json'),
@@ -1747,6 +1764,9 @@ class nnUNetTrainer(object):
             self.set_deep_supervision_enabled(True)
             compute_gaussian.cache_clear()
             return
+
+        if int(os.getenv("VAL_NUM_PARTS", "1")) > 1:
+            raise RuntimeError("VAL_NUM_PARTS > 1 is only supported with sequential_validation=1")
 
         with self.network.no_sync() if self.is_ddp else dummy_context():
             with multiprocessing.get_context("spawn").Pool(default_num_processes) as segmentation_export_pool:

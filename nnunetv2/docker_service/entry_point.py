@@ -61,6 +61,45 @@ def run_command(command, envs):
         return False
 
 
+def run_validation_in_parts(command, envs, num_parts, start_delay_s=2.0):
+    """
+    Runs the `nnUNetv2_train --val` command num_parts times in parallel. Process i predicts every num_parts-th
+    validation case starting at i (VAL_PART_ID / VAL_NUM_PARTS, see nnUNetTrainer.perform_actual_validation).
+    The starts are staggered: the trainers' log files are named by the second they start in, and the model loading
+    does not happen at the same time. Returns True if all parts succeeded.
+    """
+    if num_parts <= 1:
+        return run_command(command, envs)
+    command = command.strip()
+    processes = []
+    try:
+        for part_id in range(num_parts):
+            part_envs = {
+                **envs,
+                "VAL_NUM_PARTS": str(num_parts),
+                "VAL_PART_ID": str(part_id),
+                # every part is rank 0 of its own process: W&B would start one run per part, and a starting run can
+                # delete <fold>/wandb while another part writes into it
+                "nnUNet_wandb_enabled": "0",
+            }
+            print(f"Running validation part {part_id + 1}/{num_parts}:", command)
+            processes.append(subprocess.Popen(command, env=part_envs, shell=True))
+            if part_id < num_parts - 1:
+                time.sleep(start_delay_s)
+        return_codes = [p.wait() for p in processes]
+    except BaseException:
+        for p in processes:
+            if p.poll() is None:
+                p.terminate()
+        raise
+    failed = [i for i, code in enumerate(return_codes) if code != 0]
+    for i in failed:
+        print(f"Validation part {i + 1}/{num_parts} failed with exit code {return_codes[i]}. Command:", command)
+    if not failed:
+        print(f"All {num_parts} validation parts finished")
+    return not failed
+
+
 def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda: bool = False, device_index: int = 0,
                   step_size=0.5, inference_mode: str = "slow"):
     fold = " ".join(folds)
@@ -617,6 +656,9 @@ def train(args):
 
 
 def validate(args):
+    # number of `nnUNetv2_train --val` processes that share the cases of each validation run (on the same GPU)
+    num_parts = 1
+    print(f"Validation with {num_parts} parallel part(s)")
     num_epochs, _ = get_num_epochs(args.num_epochs)
     preprocess_path = os.getenv("cont_preproc_path")
     model_path = os.getenv("cont_model_path")
@@ -731,7 +773,7 @@ def validate(args):
         )
 
         if not validation_done:
-            succeeded = run_command(command, envs)
+            succeeded = run_validation_in_parts(command, envs, num_parts)
             if not succeeded:
                 print("Validation failed during inference. Check the logs for the error")
                 raise RuntimeError("Validation failed during inference")
