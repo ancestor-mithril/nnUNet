@@ -761,9 +761,9 @@ def validate(args):
     summary_holder = {}
     for step_size, other in [
         (0.5, None),  # Must be first
-        (0.5, "train"),
+        # (0.5, "train"),
         # (0.5, "benchmark_1"),
-        # (0.5, "benchmark_2"),
+        (0.5, "benchmark_2"),
         # (0.5, "dilate_tromb"),
         # (0.35, None),
         # (0.45, None),
@@ -782,7 +782,7 @@ def validate(args):
         if other == "benchmark_1" or other == "benchmark_2":
             save_folder = os.path.join(fold_path, "validation")
             os.makedirs(save_folder, exist_ok=True)
-            benchmark_path = os.path.join(save_folder, f"{format_name('benchmarking', step_size, None)}.txt")
+            benchmark_path = os.path.join(save_folder, f"{format_name(other, step_size, None)}.txt")
             if os.path.isfile(benchmark_path):
                 print(f"Benchmark already done for {step_size}: {benchmark_path}")
                 continue
