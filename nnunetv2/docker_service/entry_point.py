@@ -786,7 +786,7 @@ def validate(args):
             if os.path.isfile(benchmark_path):
                 print(f"Benchmark already done for {step_size}: {benchmark_path}")
                 continue
-            benchmark_files = select_benchmark_cases(os.path.join(raw_path, "imagesTr"), num_cases=10)
+            benchmark_files = select_benchmark_cases(os.path.join(raw_path, "imagesTr"), num_cases=5, seed=1)
             # a failed benchmark does not stop the validation: no benchmarking.txt is written, so it reruns next time
             if not run_benchmark(benchmark_files, args.fold, step_size, args.device, benchmark_path):
                 print("Benchmark failed. Check the logs above for the error")
