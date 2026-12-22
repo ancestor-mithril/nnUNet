@@ -4,7 +4,9 @@ import json
 import os
 import random
 import shlex
+import shutil
 import subprocess
+import tempfile
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -118,7 +120,6 @@ def run_benchmark(files, fold, step_size, device, output_file):
     envs = {
         "USE_HALF": "1",
         "CUDA_VISIBLE_DEVICES": str(device),
-        "PYTHONUNBUFFERED": "1",  # its output is piped: without this, the console would see it in delayed blocks
         **os.environ,
     }
     command = (
@@ -131,16 +132,9 @@ def run_benchmark(files, fold, step_size, device, output_file):
         f"-f {fold} "
         f"-step_size {step_size} "
     ).strip()
-    print("Running command:", command)
     partial_file = output_file + ".partial"
     with open(partial_file, "w") as log_file:
-        log_file.write(f"Command: {command}\n")
-        process = subprocess.Popen(command, env=envs, shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   text=True, bufsize=1)
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            log_file.write(line)
-        return_code = process.wait()
+        return_code = run_command_logged(command, envs, log_file)
     if return_code != 0:
         print(f"Benchmark failed with exit code {return_code}. Its output is in {partial_file}")
         return False
@@ -149,8 +143,69 @@ def run_benchmark(files, fold, step_size, device, output_file):
     return True
 
 
-def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda: bool = False, device_index: int = 0,
-                  step_size=0.5, inference_mode: str = "slow"):
+def run_command_logged(command, envs, log_file):
+    """Runs command, its output goes to the console and to the open log_file. Returns the exit code."""
+    command = command.strip()
+    print("Running command:", command)
+    log_file.write(f"Command: {command}\n")
+    log_file.flush()
+    process = subprocess.Popen(command, env={**envs, "PYTHONUNBUFFERED": "1"}, shell=True, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, bufsize=1)
+    for line in process.stdout:
+        print(line, end="", flush=True)
+        log_file.write(line)
+    return process.wait()
+
+
+def run_test_predict(files, fold, step_size, device, output_file, work_dir):
+    """
+    Copies files into a temporary folder (in work_dir) and runs the inference command of `inference` on it, with the
+    outputs written into the same folder. Checks that every case got a segmentation with the geometry of its image.
+    The log goes to the console and to output_file, which is only created when everything succeeded.
+    """
+    partial_file = output_file + ".partial"
+    with open(partial_file, "w") as log_file, tempfile.TemporaryDirectory(dir=work_dir, prefix="test_predict_") as tmp:
+        def report(text):
+            print(text, flush=True)
+            log_file.write(text + "\n")
+
+        for f in files:
+            shutil.copy2(f, tmp)
+        report(f"test_predict with {len(files)} files in {tmp}:")
+        for f in files:
+            report(f"  {f}")
+        command, envs = build_inference_command(tmp, tmp, [str(fold)], use_cuda=True, device_index=device,
+                                                step_size=step_size)
+        t0 = time.time()
+        return_code = run_command_logged(command, envs, log_file)
+        report(f"Inference took {time.time() - t0:.1f} s, exit code {return_code}")
+        ok = return_code == 0
+        for f in files:
+            name = os.path.basename(f)
+            prediction = os.path.join(tmp, name.replace("_0000.nii.gz", ".nii.gz"))
+            if not os.path.isfile(prediction):
+                report(f"MISSING prediction for {name}: {prediction}")
+                ok = False
+                continue
+            image, seg = sitk.ReadImage(f), sitk.ReadImage(prediction)
+            same_geometry = (image.GetSize() == seg.GetSize()
+                             and np.allclose(image.GetSpacing(), seg.GetSpacing())
+                             and np.allclose(image.GetOrigin(), seg.GetOrigin())
+                             and np.allclose(image.GetDirection(), seg.GetDirection()))
+            labels, counts = np.unique(sitk.GetArrayViewFromImage(seg), return_counts=True)
+            report(f"{name}: size {seg.GetSize()}, same geometry as the image: {same_geometry}, voxels per label: "
+                   f"{dict(zip(labels.tolist(), counts.tolist()))}")
+            ok = ok and same_geometry
+    if not ok:
+        print(f"test_predict FAILED. Its output is in {partial_file}")
+        return False
+    os.replace(partial_file, output_file)
+    print(f"test_predict passed, log written to {output_file}")
+    return True
+
+
+def build_inference_command(input_path: str, output_path: str, folds: list[str], use_cuda: bool = False,
+                            device_index: int = 0, step_size=0.5):
     fold = " ".join(folds)
     if use_cuda:
         print(f"Using cuda device {device_index} for inference!")
@@ -159,7 +214,6 @@ def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda:
 
     envs = {
         "USE_HALF": "1" if use_cuda else "0",
-        "USE_TENSOR_RT": "1" if use_cuda and inference_mode == "fast" else "0",
         **os.environ
     }
 
@@ -168,8 +222,9 @@ def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda:
     if use_cuda:
         envs["CUDA_VISIBLE_DEVICES"] = str(device_index)
 
+    # torch.compile + channels_last_3d + CPU/GPU overlap, sequential (nnUNetv2_benchmark: faster than TensorRT)
     command = (
-        f"nnUNetv2_predict "
+        f"nnUNetv2_predict_fast "
         f"-i {input_path} "
         f"-o {output_path} "
         f"-d {envs['nnUNet_dataset']} "
@@ -178,16 +233,21 @@ def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda:
         f"-c {envs['nnUNet_conf']} "
         f"-f {fold} "
         f"-step_size {step_size} "
-        f"-npp 0 "
-        f"-nps 0 "
-        f"--not_on_device --continue_prediction --disable_progress_bar "
+        f"--continue_prediction --disable_progress_bar "
     )
     if use_cuda:
         command += "-device cuda "
     else:
         command += "-device cpu "
-    if envs["nnUNet_disable_tta"] == "1":
+    if envs.get("nnUNet_disable_tta", "0") == "1":
         command += "--disable_tta "
+    return command, envs
+
+
+def try_inference(input_path: str, output_path: str, folds: list[str], use_cuda: bool = False, device_index: int = 0,
+                  step_size=0.5, inference_mode: str = "slow"):
+    # inference_mode is kept for the CLI, but has no effect anymore: "fast" used to select TensorRT, which is slower
+    command, envs = build_inference_command(input_path, output_path, folds, use_cuda, device_index, step_size)
     return run_command(command, envs)
 
 
@@ -734,34 +794,36 @@ def validate(args):
         raise FileNotFoundError(f"Fold {fold_path} not available, please train the model first")
     validate_model_checkpoint(fold_path)
 
-    compiled_path = os.path.join(fold_path, f"compiled_model_trt.ep")
-    if not os.path.isfile(compiled_path):
-        envs = {
-            "NUM_EPOCHS": str(num_epochs),
-            "CUDA_VISIBLE_DEVICES": str(args.device),
-            "USE_HALF": "1",
-            "USE_TENSOR_RT": "1",
-            "nnUNet_compile": "0",
-            **os.environ,
-        }
-        command = (
-            "nnUNetv2_train "
-            f"-p {envs['nnUNet_plans']} "
-            f"-tr {envs['nnUNet_trainer']} "
-            f"--save_trt "
-            f"{envs['nnUNet_dataset']} "
-            f"{envs['nnUNet_conf']} "
-            f"{args.fold} "
-        )
-        succeeded = run_command(command, envs)
-        if not succeeded:
-            print("Saving compiled model failed. Check the logs above for error")
-            raise RuntimeError("Saving compiled model failed")
+    # no TensorRT export anymore: TensorRT was slower than torch.compile (nnUNetv2_benchmark)
+    # compiled_path = os.path.join(fold_path, f"compiled_model_trt.ep")
+    # if not os.path.isfile(compiled_path):
+    #     envs = {
+    #         "NUM_EPOCHS": str(num_epochs),
+    #         "CUDA_VISIBLE_DEVICES": str(args.device),
+    #         "USE_HALF": "1",
+    #         "USE_TENSOR_RT": "1",
+    #         "nnUNet_compile": "0",
+    #         **os.environ,
+    #     }
+    #     command = (
+    #         "nnUNetv2_train "
+    #         f"-p {envs['nnUNet_plans']} "
+    #         f"-tr {envs['nnUNet_trainer']} "
+    #         f"--save_trt "
+    #         f"{envs['nnUNet_dataset']} "
+    #         f"{envs['nnUNet_conf']} "
+    #         f"{args.fold} "
+    #     )
+    #     succeeded = run_command(command, envs)
+    #     if not succeeded:
+    #         print("Saving compiled model failed. Check the logs above for error")
+    #         raise RuntimeError("Saving compiled model failed")
 
     summary_holder = {}
     for step_size, other in [
         (0.5, None),  # Must be first
         (0.5, "train"),
+        (0.5, "test_predict"),
         # (0.5, "benchmark_1"),
         # (0.5, "benchmark_2"),
         # (0.5, "dilate_tromb"),
@@ -793,6 +855,19 @@ def validate(args):
                 print("Benchmark failed. Check the logs above for the error")
             continue
 
+        if other == "test_predict":
+            save_folder = os.path.join(fold_path, "validation")
+            os.makedirs(save_folder, exist_ok=True)
+            test_path = os.path.join(save_folder, f"{format_name(other, step_size, None)}.txt")
+            if os.path.isfile(test_path):
+                print(f"test_predict already done for {step_size}: {test_path}")
+                continue
+            test_files = select_benchmark_cases(os.path.join(raw_path, "imagesTr"), num_cases=2, seed=1)
+            # a failure does not stop the validation: no test_predict.txt is written, so it reruns next time
+            if not run_test_predict(test_files, args.fold, step_size, args.device, test_path, save_folder):
+                print("test_predict failed. Check the logs above for the error")
+            continue
+
         validation_path_name = format_name("validation", step_size, other)
         validation_path = os.path.join(fold_path, validation_path_name)
         validation_done_path = os.path.join(validation_path, "done")
@@ -803,11 +878,11 @@ def validate(args):
             "NUM_EPOCHS": str(num_epochs),
             "CUDA_VISIBLE_DEVICES": str(args.device),
             "DO_VALIDATION": "1",
-            "USE_TENSOR_RT": "1",
-            "nnUNet_compile": "0",
             "USE_HALF": "1",
             **os.environ,
         }
+        # torch.compile (the trainer's default) instead of TensorRT, which was slower (nnUNetv2_benchmark)
+        envs["USE_TENSOR_RT"] = "0"
         if other is not None:
             print(f"Using other {other}")
             if other == "dilate_tromb":

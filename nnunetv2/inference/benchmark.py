@@ -24,6 +24,7 @@ Variants (see VARIANTS):
 - compile_overlap         like compile, CPU work overlapped with the GPU (see sliding_window_logits_overlap)
 - trt_overlap             like trt, CPU work overlapped with the GPU
 - compile_mirror_overlap  like compile_mirror, CPU work overlapped with the GPU
+- compile_channels_last_overlap  channels_last_3d + overlap: what nnUNetv2_predict_fast does
 - eager                   the network without any compilation (not run by default)
 
 The segmentation of every variant is compared with the one of the first variant that succeeded (the reference).
@@ -109,11 +110,13 @@ VARIANTS: Dict[str, Variant] = {v.name: v for v in [
     Variant('trt_overlap', 'trt', 'network', False, 1, 'idea 5: CPU/GPU overlap, TensorRT', True),
     Variant('compile_mirror_overlap', 'compile', 'step', False, 1, 'idea 5: CPU/GPU overlap, compiled mirroring',
             True),
+    Variant('compile_channels_last_overlap', 'compile', 'network', False, 1,
+            'channels_last_3d + CPU/GPU overlap (= nnUNetv2_predict_fast)', True, channels_last=True),
     Variant('eager', 'eager', 'network', False, 1, 'reference: no compilation'),
 ]}
-DEFAULT_VARIANTS = ['compile', 'compile_channels_last', 'trt', 'compile_mirror', 'compile_batched_mirror', 'trt_batched_mirror',
-                    'compile_bs2', 'compile_mirror_bs2', 'trt_bs2',
-                    'compile_overlap', 'trt_overlap', 'compile_mirror_overlap']
+# the other variants can still be run with --variants
+DEFAULT_VARIANTS = ['compile', 'compile_channels_last', 'compile_overlap', 'compile_channels_last_overlap',
+                    'trt', 'trt_bs2']
 
 
 @contextlib.contextmanager

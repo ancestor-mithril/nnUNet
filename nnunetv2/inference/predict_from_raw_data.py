@@ -72,6 +72,12 @@ def is_file_writable(file_path: str | Path) -> bool:
 def is_finite(x):
     return torch.all(torch.isfinite(x))
 
+
+def warn_tensor_rt_is_slower():
+    print("WARNING: USE_TENSOR_RT=1 is set. TensorRT is currently about 1.5x SLOWER than torch.compile for this "
+          "network (nnUNetv2_benchmark: 585 vs 382 ms per patch on an L40S). Unset USE_TENSOR_RT, or use "
+          "nnUNetv2_predict_fast (torch.compile + channels_last_3d + CPU/GPU overlap).", flush=True)
+
 class Timer:
     def __init__(self, name):
         self.verbose = False
@@ -155,6 +161,7 @@ class nnUNetPredictor(object):
         if os.getenv("USE_HALF", "0") == "1":
             self.use_half = True
         if os.getenv("USE_TENSOR_RT", "0") == "1":
+            warn_tensor_rt_is_slower()
             self.use_tensor_rt = True
             self.use_half = True
 
@@ -340,6 +347,7 @@ class nnUNetPredictor(object):
         if os.getenv("USE_HALF", "0") == "1":
             self.use_half = True
         if os.getenv("USE_TENSOR_RT", "0") == "1":
+            warn_tensor_rt_is_slower()
             self.use_tensor_rt = True
             self.use_half = True
 
