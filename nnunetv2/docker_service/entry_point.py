@@ -761,9 +761,9 @@ def validate(args):
     summary_holder = {}
     for step_size, other in [
         (0.5, None),  # Must be first
-        # (0.5, "train"),
+        (0.5, "train"),
         # (0.5, "benchmark_1"),
-        (0.5, "benchmark_2"),
+        # (0.5, "benchmark_2"),
         # (0.5, "dilate_tromb"),
         # (0.35, None),
         # (0.45, None),
