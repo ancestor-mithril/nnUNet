@@ -7,6 +7,7 @@ import json
 import os
 import pickle
 import re
+import subprocess
 import sys
 import unittest
 import zipfile
@@ -202,6 +203,18 @@ class TestLegacyCheckpoints(_TmpDirTestCase):
                         self.assertIs(type(loaded['logging']['train_losses'][0]), np.float32)
                         self.assertIsInstance(loaded['tensors']['parameter'], torch.nn.Parameter)
 
+    def test_safe_globals_in_a_fresh_interpreter(self):
+        """
+        With numpy 1.25 and 1.26, numpy._core.multiarray is loaded only once a checkpoint written with numpy 2 has been
+        read, which the other tests here do. A fresh interpreter is what nnUNetv2_predict starts with.
+        """
+        child = 'from nnunetv2.utilities.serialization import _torch_safe_globals; _torch_safe_globals()'
+        env = dict(os.environ)
+        env['PYTHONPATH'] = os.pathsep.join(
+            [os.path.dirname(os.path.dirname(nnunetv2.__file__))] + env.get('PYTHONPATH', '').split(os.pathsep))
+        out = subprocess.run([sys.executable, '-c', child], capture_output=True, text=True, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
     def test_shared_storage_stays_shared(self):
         base = torch.arange(10.)
         torch.save({'base': base, 'view': base[2:5]}, self.path('a.pth'))
@@ -243,10 +256,13 @@ class TestLegacyCheckpoints(_TmpDirTestCase):
 
     def test_torchscript_is_refused(self):
         # torch.load hands TorchScript archives to torch.jit.load, which runs the code in them (torch < 2.6 even with
-        # weights_only=True, torch >= 2.6 raises a RuntimeError)
-        torch.jit.save(torch.jit.script(torch.nn.Linear(2, 2)), self.path('scripted.pth'))
+        # weights_only=True, torch >= 2.6 raises a RuntimeError). It recognizes them by the file constants.pkl. torch 2.16
+        # can no longer write such archives, so we add that file to a normal checkpoint.
+        torch.save({'w': torch.ones(2)}, self.path('scripted.pth'))
+        with zipfile.ZipFile(self.path('scripted.pth'), 'a') as f:
+            f.writestr(f.namelist()[0].split('/')[0] + '/constants.pkl', b'')
         for torch_weights_only in self.loaders():
-            with self.loader(torch_weights_only), mock.patch.object(torch.jit, 'load') as jit_load:
+            with self.loader(torch_weights_only), mock.patch.object(torch.jit, 'load', create=True) as jit_load:
                 with self.assertRaises(RuntimeError if torch_weights_only else UntrustedPickleError) as cm:
                     torch_load_restricted(self.path('scripted.pth'))
                 self.assertIn('TorchScript', str(cm.exception))

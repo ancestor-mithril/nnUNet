@@ -7,6 +7,70 @@ detail is in [Changes that affect custom trainers](documentation/changes-for-cus
 
 The dates are the dates of the release tags.
 
+## 2.9.2 (unreleased)
+
+### Requirements
+
+- torch 2.16 is supported. This needs `dynamic-network-architectures>=0.4.5` and `timm>=1.0.25`. The results of Primus
+  models do not change with the newer versions.
+
+### Fixed
+
+- `nnUNetv2_hub predict` could replace an input image with its segmentation, for example with `-i ct.nii.gz -o .`
+  (GitHub issue #3111). It now stops before it writes anything if an output would overwrite an input or if two cases
+  would be written to the same file. `HubModel.predict` and `predict_batch` do the same.
+- `nnUNetv2_hub predict --classic --save_probabilities` now keeps the `<case>_properties.json` files. Without them, the
+  probabilities could not be ensembled (GitHub PR #3120).
+- `convert_labelmap_to_one_hot` put labels into the wrong channels for torch tensors if the labels were not
+  0, 1, 2, ... (GitHub PR #3119). nnU-Net only calls it with numpy arrays, so this affected only custom code.
+
+## 2.9.1 (2026-12-22)
+
+### Requirements
+
+- torch must be older than 2.16 for now. With torch 2.16, which came out on the same day as nnU-Net 2.9.0, only the
+  default `nnUNetTrainer` could be loaded. Training and prediction with any other trainer, also with models from the
+  model hub, stopped with `module 'torch.jit' has no attribute 'interface'`. With nnU-Net 2.9.0,
+  `pip install "torch<2.16"` solves this as well.
+
+### Added
+
+- Models trained on in-house or other non-public data can be published on the model hub with
+  `nnUNetv2_hub package --private-data`. You decide whether the predictions of the cross-validation are published as
+  well or only the results averaged over the cases. See
+  [Publish models on the model hub](documentation/how-to/publish-models-on-the-model-hub.md).
+
+### Changed
+
+- Multi-GPU trainings started with `nnUNetv2_train -num_gpus X` start faster, because their data augmentation workers
+  are now forked as in a single-GPU training. With 2 GPUs this took 2 s instead of 13 s in our test.
+- The online validation during training computes its Dice faster on CUDA. The values do not change.
+
+### Fixed
+
+- With numpy 1.25 or 1.26 and torch 2.6 or newer, nnU-Net 2.9.0 could not load any `.pth` checkpoint, so prediction
+  with models of older versions failed (GitHub PR #3113).
+- With an ignore label, `TopKLoss` counted ignored voxels, whose loss is 0, so with sparse annotations the loss was far
+  too small (GitHub issue #3114). It now takes the top k percent of the annotated voxels. This changes training with
+  `nnUNetTrainerTopk10Loss`, `nnUNetTrainerTopk10LossLS01` and `nnUNetTrainerDiceTopK10Loss` on such datasets.
+- 2D images stored as 3D files with a single slice are now always planned as 2D data (GitHub PR #3101). Where the slice
+  axis was not the first one, the 2d patch size was one pixel wide, such as `[80, 1]`, and a 3d_fullres was planned as
+  well. In 2.9.0 this also affected sagittal and coronal slices that 2.8.1 planned correctly, because images are now
+  reoriented to RAS. If your 2d patch size contains a 1, plan and preprocess the dataset again. See
+  [2D data][ct-2d-data].
+- Streaming inference with several folds of a 3D model on CUDA held every weight several times in memory, 7.1 GB instead
+  of 1.9 GB for five folds of a ResEnc L (GitHub issue #3116). Predictions do not change.
+- `nnUNetv2_export_model_to_zip` never exported `inference_instructions.txt`, and `inference_information.json` only for
+  datasets with ensembles. Both are now in the zip if `nnUNetv2_find_best_configuration` wrote them (GitHub PR #3109).
+- Experiment planning crashed with `nnUNet_n_proc_DA=0`, the setting for training without augmentation worker processes
+  (GitHub issue #3103).
+- Preprocessing no longer goes back to resampling one label at a time when a case has many labels and many label
+  boundaries, such as low resolution CT with 100 labels (batchgenerators GitHub issue #153). On such cases the
+  segmentation is resampled 3 to 13 times faster with the default plans. The preprocessed data does not change.
+- `nnUNetv2_ensemble` now stops with an error if an input folder has no `.npz` files, for example because the prediction
+  ran without `--save_probabilities`. Before, it wrote an output folder without segmentations and reported no error
+  (GitHub PR #3118).
+
 ## 2.9.0 (2026-12-17)
 
 ### Requirements
@@ -600,6 +664,7 @@ and to extend. See [What is different in v2?][v2-diff] and the
 [ct-sigusr1]: documentation/changes-for-custom-trainers.md#-num_gpus-x-the-launcher-passes-sigusr1-on-to-its-workers
 [ct-wandb]: documentation/changes-for-custom-trainers.md#ddp-wb-runs-on-global-rank-0-only
 [ct-pickles]: documentation/changes-for-custom-trainers.md#no-pickles-case-properties-are-json-files-older-pickles-are-loaded-restricted
+[ct-2d-data]: documentation/changes-for-custom-trainers.md#planning-2d-data-gets-2d-plans-only
 [ct-patches]: documentation/changes-for-custom-trainers.md#foreground-training-patches-are-always-centered-on-a-foreground-voxel
 [ct-pgps]: documentation/changes-for-custom-trainers.md#progressive-growing-of-patch-size-pgpsefficiencymixin-and-trainers-that-use-it
 [ct-sv]: documentation/changes-for-custom-trainers.md#streaming-final-validation-streamingvalidationmixin-and-trainers-that-use-it
