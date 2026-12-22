@@ -37,6 +37,7 @@ from nnunetv2.inference.sliding_window_prediction import compute_gaussian
 from nnunetv2.preprocessing.preprocessors.default_preprocessor import skip_seg_kwargs
 from nnunetv2.utilities.file_path_utilities import get_output_folder
 from nnunetv2.utilities.helpers import compile_available, empty_cache, set_default_inductor_cache_dir
+from nnunetv2.utilities.logging import perf_logger
 
 
 def log(*args):
@@ -158,6 +159,12 @@ class FastPredictor:
         # back to NCDHW on the GPU: the copy to the CPU and the CPU accumulation need the plain layout
         return prediction.contiguous()
 
+    def _log_step(self, step: int, n: int, t_start: float):
+        """Every 10 patches when the progress bar is off (PERF_LOGGER=1), as nnUNetPredictor does."""
+        if not self.allow_tqdm and (step % 10 == 0 or step == n):
+            elapsed = time.perf_counter() - t_start
+            perf_logger.info(f"Step {step}/{n}, {elapsed:.1f} s, {1000 * elapsed / step:.0f} ms per patch")
+
     def _pinned_buffers(self, patch_shape: Tuple[int, ...], dtype: torch.dtype):
         key = (patch_shape, dtype)
         if self._pinned is None or self._pinned[0] != key:
@@ -186,6 +193,7 @@ class FastPredictor:
             n_predictions[sl[1:]] += self.gaussian
 
         pending = None
+        t_start = time.perf_counter()
         for k, sl in enumerate(tqdm(slicers, disable=not self.allow_tqdm)):
             slot = k % 2
             if in_copied[slot] is not None:
@@ -203,21 +211,25 @@ class FastPredictor:
             out_ready[slot].record()
             del out, x
             if pending is not None:
-                accumulate(*pending)
+                accumulate(*pending)  # waits for patch k - 1, so the time below counts finished patches
+                self._log_step(k, len(slicers), t_start)
             pending = (slot, sl)
         if pending is not None:
             accumulate(*pending)
+            self._log_step(len(slicers), len(slicers), t_start)
         logits /= n_predictions
         return logits
 
     def _sliding_window_cpu(self, data: torch.Tensor, slicers: list) -> torch.Tensor:
         logits = torch.zeros((self.num_heads, *data.shape[1:]), dtype=torch.half)
         n_predictions = torch.zeros(data.shape[1:], dtype=torch.half)
-        for sl in tqdm(slicers, disable=not self.allow_tqdm):
+        t_start = time.perf_counter()
+        for k, sl in enumerate(tqdm(slicers, disable=not self.allow_tqdm)):
             prediction = self._step(data[sl][None])[0].half()
             prediction *= self.gaussian
             logits[sl] += prediction
             n_predictions[sl[1:]] += self.gaussian
+            self._log_step(k + 1, len(slicers), t_start)
         logits /= n_predictions
         return logits
 
