@@ -827,7 +827,7 @@ def validate(args):
     for step_size, other in [
         (0.5, None),  # Must be first
         # (0.5, "train"),
-        (0.5, "test_predict"),
+        # (0.5, "test_predict"),
         # (0.5, "benchmark_1"),
         # (0.5, "benchmark_2"),
         # (0.5, "dilate_tromb"),
