@@ -12,6 +12,8 @@ A pruned version of the sequential path of nnUNetv2_predict (-npp 0 -nps 0 --not
 
 Variants (see VARIANTS):
 - compile                 torch.compile(network), mirroring one flip at a time (the standard USE_TENSOR_RT=0 path)
+- compile_channels_last   like compile, weights and input in torch.channels_last_3d; the output is made contiguous
+                          (NCDHW) on the GPU before the copy to the CPU, so the CPU accumulation is unchanged
 - trt                     TensorRT engine for batch size 1 (the USE_TENSOR_RT=1 path, file from nnUNetTrainer.save_trt)
 - compile_mirror          torch.compile of the whole patch step: network + all flips + flip back + average
 - compile_batched_mirror  torch.compile(network), all flips of a patch in one batch of 1 + n_flips
@@ -86,6 +88,7 @@ class Variant:
     patches_per_step: int
     idea: str
     overlap: bool = False  # pinned buffers, async copies, CPU accumulation of patch i while the GPU runs patch i + 1
+    channels_last: bool = False  # weights and input in torch.channels_last_3d (channels_last for 2d)
 
     def network_batch_size(self, num_flips: int) -> int:
         return self.patches_per_step * ((1 + num_flips) if self.batched_mirror else 1)
@@ -93,6 +96,8 @@ class Variant:
 
 VARIANTS: Dict[str, Variant] = {v.name: v for v in [
     Variant('compile', 'compile', 'network', False, 1, 'idea 1: standard version (USE_TENSOR_RT=0)'),
+    Variant('compile_channels_last', 'compile', 'network', False, 1,
+            'idea 6: standard version + torch.channels_last_3d', channels_last=True),
     Variant('trt', 'trt', 'network', False, 1, 'idea 1: TensorRT (USE_TENSOR_RT=1)'),
     Variant('compile_mirror', 'compile', 'step', False, 1, 'idea 2: compile network + mirroring'),
     Variant('compile_batched_mirror', 'compile', 'network', True, 1, 'idea 3: flips batched, torch.compile'),
@@ -106,7 +111,7 @@ VARIANTS: Dict[str, Variant] = {v.name: v for v in [
             True),
     Variant('eager', 'eager', 'network', False, 1, 'reference: no compilation'),
 ]}
-DEFAULT_VARIANTS = ['compile', 'trt', 'compile_mirror', 'compile_batched_mirror', 'trt_batched_mirror',
+DEFAULT_VARIANTS = ['compile', 'compile_channels_last', 'trt', 'compile_mirror', 'compile_batched_mirror', 'trt_batched_mirror',
                     'compile_bs2', 'compile_mirror_bs2', 'trt_bs2',
                     'compile_overlap', 'trt_overlap', 'compile_mirror_overlap']
 
@@ -259,6 +264,12 @@ def build_variant(variant: Variant, base_networks: List[torch.nn.Module], fold_d
     use_autocast = not input_half
     if variant.backend in ('compile',):
         set_default_inductor_cache_dir()
+    memory_format = None
+    if variant.channels_last:
+        if variant.backend == 'trt':
+            raise ValueError('channels_last is not supported for TensorRT variants (TensorRT picks its own layout)')
+        memory_format = torch.channels_last_3d if len(patch_size) == 3 else torch.channels_last
+        log(f'  memory format: {memory_format}')
 
     step_fns = []
     for fold_index, (base_network, fold_dir) in enumerate(zip(base_networks, fold_dirs)):
@@ -268,11 +279,19 @@ def build_variant(variant: Variant, base_networks: List[torch.nn.Module], fold_d
         else:
             network = deepcopy(base_network).to(device=device, dtype=torch.float16 if use_half else torch.float32)
             network.eval()
+            if memory_format is not None:
+                network = network.to(memory_format=memory_format)  # before compiling: the graph sees this layout
             if variant.backend == 'compile' and variant.compile_scope == 'network':
                 network = torch.compile(network, dynamic=False)
 
-        def step(x, _network=network):
-            return mirror_fn(_network, x, combos)
+        if memory_format is None:
+            def step(x, _network=network):
+                return mirror_fn(_network, x, combos)
+        else:
+            def step(x, _network=network):
+                out = mirror_fn(_network, x.contiguous(memory_format=memory_format), combos)
+                # back to NCDHW on the GPU: the strided copy to the CPU and the CPU accumulation would be slower
+                return out.contiguous()
 
         if variant.backend == 'compile' and variant.compile_scope == 'step':
             compiled = torch.compile(step, dynamic=False, mode=None if compile_mode == 'default' else compile_mode)
@@ -551,7 +570,7 @@ def run_variant(variant: Variant, cases: List[Case], predictor: nnUNetPredictor,
         log(f'Building {variant.name} ({variant.idea})')
         log(f'  backend={variant.backend}, compiled={variant.compile_scope if variant.backend == "compile" else "-"}, '
             f'batched_mirror={variant.batched_mirror}, patches_per_step={variant.patches_per_step}, '
-            f'overlap={variant.overlap}, '
+            f'overlap={variant.overlap}, channels_last={variant.channels_last}, '
             f'network batch size={variant.network_batch_size(len(combos))}'
             + (f', compile_mode={compile_mode}' if variant.backend == 'compile' and variant.compile_scope == 'step'
                else ''))
