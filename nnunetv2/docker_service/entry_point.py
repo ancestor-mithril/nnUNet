@@ -708,6 +708,9 @@ def handle_wl1(dataset_json, envs):
 
 
 def train(args):
+    # weights and batches in torch.channels_last_3d during training (USE_CHANNELS_LAST, see nnUNetTrainer.initialize)
+    use_channels_last = True
+    print(f"Training with channels_last_3d: {use_channels_last}")
     preprocess_path = os.getenv("cont_preproc_path")
     model_path = os.getenv("cont_model_path")
     dataset_json = os.path.join(preprocess_path, "dataset.json")
@@ -727,6 +730,7 @@ def train(args):
         "NUM_EPOCHS": str(num_epochs),
         "CUDA_VISIBLE_DEVICES": str(args.device),
         "nnUNet_plans_updated": "0",
+        "USE_CHANNELS_LAST": "1" if use_channels_last else "0",
         **os.environ,
     }
     if parts is not None:

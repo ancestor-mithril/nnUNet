@@ -347,6 +347,18 @@ class nnUNetTrainer(object):
                     self.enable_deep_supervision
                 ).to(self.device)
 
+            # USE_CHANNELS_LAST=1: weights and input batches in channels_last_3d (channels_last for 2d) on CUDA.
+            # Converted before the optimizer and torch.compile, so both see the final parameters and layout
+            self._input_memory_format = None
+            if os.getenv("USE_CHANNELS_LAST", "0") == "1":
+                if self.device.type == 'cuda':
+                    self._input_memory_format = torch.channels_last_3d \
+                        if len(self.configuration_manager.patch_size) == 3 else torch.channels_last
+                    self.network = self.network.to(memory_format=self._input_memory_format)
+                    self.print_to_log_file(f"Using memory format {self._input_memory_format}")
+                else:
+                    self.print_to_log_file("INFO: USE_CHANNELS_LAST ignored, it is only used on CUDA")
+
             self.optimizer, self.lr_scheduler = self.configure_optimizers()
 
             # compile network for free speedup
@@ -1236,6 +1248,9 @@ class nnUNetTrainer(object):
 
     def train_step(self, batch: dict) -> dict:
         data = batch['data'].to(self.device, non_blocking=True)
+        memory_format = getattr(self, '_input_memory_format', None)  # see initialize (USE_CHANNELS_LAST)
+        if memory_format is not None:
+            data = data.contiguous(memory_format=memory_format)
         target = batch['target']
         if isinstance(target, list):
             target = [i.to(self.device, non_blocking=True) for i in target]
@@ -1282,6 +1297,9 @@ class nnUNetTrainer(object):
 
     def validation_step(self, batch: dict) -> dict:
         data = batch['data'].to(self.device, non_blocking=True)
+        memory_format = getattr(self, '_input_memory_format', None)  # see initialize (USE_CHANNELS_LAST)
+        if memory_format is not None:
+            data = data.contiguous(memory_format=memory_format)
         target = batch['target']
 
         if isinstance(target, list):
