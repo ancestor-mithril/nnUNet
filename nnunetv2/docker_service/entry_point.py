@@ -705,8 +705,7 @@ def train(args):
 
 
 def validate(args):
-    # number of `nnUNetv2_train --val` processes that share the cases of each validation run (on the same GPU)
-    num_parts = 1
+    num_parts = 2
     print(f"Validation with {num_parts} parallel part(s)")
     num_epochs, _ = get_num_epochs(args.num_epochs)
     preprocess_path = os.getenv("cont_preproc_path")
