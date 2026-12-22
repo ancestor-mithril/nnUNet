@@ -4,6 +4,10 @@ The two hand-filled files of a hub model, and the generated model card.
 dataset.yaml - facts about the training data. Written once per dataset; every model trained on the dataset shares it.
     Required: description, source (name, url), license, data_changes ('none' must be said explicitly), a readable
     name for every label. Optional: release, license_per_source, obligations, acknowledgement, citation.
+    Non-public data (`private_data: true`, packaged with --private-data): source.url is optional, data_permission (who
+    allowed publishing models trained on the data) is required, and share_predictions says whether the cross-validation
+    predictions (with case identifiers, per-case results, splits and fingerprint) are published or only the results
+    averaged over the cases. A preview image needs share_predictions and an explicit preview: allowed.
 hub.yaml - facts about the model. Required: weights_license. Optional: recommended_variant, inference_trainer,
     external_trainer, citation.
 
@@ -32,6 +36,8 @@ DATASET_JSON_PUBLIC_KEYS = ('name', 'description', 'license', 'license_per_sourc
 
 SCHEMA_VERSION = 1
 TODO = 'TODO'
+# the data license entry of datasets that are not public (private_data: true)
+NON_PUBLIC_LICENSE = 'non-public'
 # nnU-Net's plans presets and what the model card calls their network. Any other plans are custom plans, which
 # hub.yaml must explain (variant_notes).
 STANDARD_PLANS = {'nnUNetPlans': 'U-Net (nnU-Net default)', 'nnUNetResEncUNetMPlans': 'ResEnc M',
@@ -116,7 +122,9 @@ def label_entries(dataset_json: dict) -> List[Tuple[str, object]]:
     return [(k, v) for k, v in dataset_json['labels'].items() if k not in ('background', 'ignore')]
 
 
-def dataset_template(dataset_name: str, training_dataset_json: dict, raw_dataset_json: Optional[dict]) -> str:
+def dataset_template(dataset_name: str, training_dataset_json: dict, raw_dataset_json: Optional[dict],
+                     private_data: bool = False) -> str:
+    """private_data: the template for non-public data (see the module docstring)."""
     raw = raw_dataset_json if raw_dataset_json is not None else training_dataset_json
     raw_names_by_value = {str(v): k for k, v in raw.get('labels', {}).items()}
 
@@ -127,7 +135,9 @@ def dataset_template(dataset_name: str, training_dataset_json: dict, raw_dataset
     lic = field('license', field('licence'))
     per_source = raw.get('license_per_data_source')
     reference = raw.get('reference')
-    url = reference[0] if isinstance(reference, list) and reference else (reference or TODO)
+    url = reference[0] if isinstance(reference, list) and reference else (reference or (None if private_data else TODO))
+    if private_data:
+        lic, per_source = NON_PUBLIC_LICENSE, None
     citation = raw.get('citation') or []
     if isinstance(citation, str):
         citation = [citation]
@@ -143,12 +153,31 @@ def dataset_template(dataset_name: str, training_dataset_json: dict, raw_dataset
         '# and splits share a short_name; different data (other cases, changed labels) needs its own.',
         f'short_name: {_q(default_short_name(dataset_name))}',
         f'description: {_q(field("description"))}',
+    ]
+    if private_data:
+        lines += [
+            '# The data is not public.',
+            'private_data: true',
+            '# Who allowed publishing models trained on this data (and what share_predictions and preview publish),',
+            "# e.g. the data protection office or ethics board of your institution, with a reference.",
+            f'data_permission: {TODO}',
+            '# true: publish the cross-validation predictions (segmentations of the training cases, named by case',
+            '# identifier), the per-case results, the splits and the dataset fingerprint (size and spacing of every',
+            '# case), as for public data. false: only the cross-validation results averaged over the cases.',
+            f'share_predictions: {TODO}',
+        ]
+    lines += [
         'source:',
         f'  name: {_q(field("name", dataset_name))}',
         f'  release: {_q(field("release", None))}',
+    ]
+    if private_data:
+        lines.append('  # optional for non-public data: a paper or page that describes the data, or null')
+    lines += [
         f'  url: {_q(url)}',
         '# SPDX id (CC-BY-SA-4.0) or the name of the terms. For data from several sources with different licenses,',
-        '# also fill license_per_source.',
+        '# also fill license_per_source.' + (f' For non-public data: {NON_PUBLIC_LICENSE}, or the name of the terms '
+                                            f'it is under.' if private_data else ''),
         f'license: {_q(lic)}',
     ]
     if per_source:
@@ -163,10 +192,21 @@ def dataset_template(dataset_name: str, training_dataset_json: dict, raw_dataset
         'obligations: []',
         '# A sentence the data provider requires in publications, verbatim. null if there is none.',
         'acknowledgement: null',
-        '# The model card shows one slice of a validation case if the license allows sharing adapted material (CC0,',
-        '# CC BY without ND). To decide otherwise: preview: allowed (and say why in preview_note) or not allowed.',
+    ]
+    if private_data:
+        lines += [
+            '# Show one slice of a validation case (image, reference and prediction) on the model card? This publishes',
+            '# an image of the data. allowed (say why in preview_note; needs share_predictions: true) or not allowed.',
+            f'preview: {TODO}',
+        ]
+    else:
+        lines += [
+            '# The model card shows one slice of a validation case if the license allows sharing adapted material (CC0,',
+            '# CC BY without ND). To decide otherwise: preview: allowed (and say why in preview_note) or not allowed.',
+            'preview: null',
+        ]
+    lines += [
         '# Optional: preview_case (the case to show) and preview_flip (vertical or horizontal, for wrong headers).',
-        'preview: null',
         'preview_note: null',
         'citation:' if citation else 'citation: []',
     ]
@@ -211,7 +251,9 @@ def hub_template(dataset_name: str, data_license: Optional[str], per_source: boo
         f'# Facts about this model of {dataset_name}. Replace every TODO, then run nnUNetv2_hub package again.',
         f'schema_version: {SCHEMA_VERSION}',
         f'dataset: {_q(dataset_name)}',
-        '# Weights inherit the NC and SA terms of the data license; ND restricts the data, not models.',
+        '# Weights inherit the NC and SA terms of the data license; ND restricts the data, not models.' if
+        data_license != NON_PUBLIC_LICENSE else
+        '# The data is not public: you (and your institution) choose the license of the weights, e.g. CC-BY-4.0.',
         f'weights_license: {_q(default)}',
         '# The variant nnUNetv2_hub predict runs by default. null = the one with the best cross-validation Dice.',
         '# Available: ' + ', '.join(variants),
@@ -263,10 +305,22 @@ def validate_dataset_meta(meta: dict, dataset_name: str, training_dataset_json: 
     if not isinstance(short, str) or not SHORT_NAME_RE.fullmatch(short):
         problems.append('dataset.yaml: short_name must be lowercase letters and digits, words joined by single '
                         'hyphens, at most 40 characters')
+    private = meta.get('private_data')
+    if private not in (None, True, False):
+        problems.append('dataset.yaml: private_data must be true, false or null')
     source = meta.get('source') or {}
-    for key in ('name', 'url'):
+    for key in ('name',) if private else ('name', 'url'):
         if not source.get(key):
             problems.append(f'dataset.yaml: source.{key} is required')
+    if private:
+        if not isinstance(meta.get('data_permission'), str) or not meta['data_permission'].strip():
+            problems.append('dataset.yaml: data_permission is required for non-public data (who allowed publishing '
+                            'models trained on it)')
+        if meta.get('share_predictions') not in (True, False, TODO):
+            problems.append('dataset.yaml: share_predictions must be true or false')
+        if meta.get('preview') == 'allowed' and meta.get('share_predictions') is not True:
+            problems.append('dataset.yaml: preview: allowed needs share_predictions: true (the preview shows a '
+                            'cross-validation prediction)')
     labels = meta.get('labels') or {}
     expected = [name for name, _ in label_entries(training_dataset_json)]
     missing = [n for n in expected if not labels.get(n)]
@@ -275,7 +329,7 @@ def validate_dataset_meta(meta: dict, dataset_name: str, training_dataset_json: 
         problems.append(f'dataset.yaml: labels needs a readable name for {missing}')
     if extra:
         problems.append(f'dataset.yaml: labels lists {extra}, which are not labels of this dataset')
-    if meta.get('preview') not in (None, 'allowed', 'not allowed'):
+    if meta.get('preview') not in (None, 'allowed', 'not allowed', TODO):
         problems.append("dataset.yaml: preview must be null, 'allowed' or 'not allowed'")
     if meta.get('preview') == 'allowed' and not meta.get('preview_note'):
         problems.append('dataset.yaml: preview: allowed needs a preview_note saying why')
@@ -420,8 +474,13 @@ def preview_allowed(dataset_meta: dict) -> Tuple[bool, str]:
     """
     Whether the model card may show a slice of a training case: only if every source license allows sharing adapted
     material (CC0 or a CC BY license without ND). Unknown licenses, data use agreements and ND do not. dataset.yaml
-    can override this with `preview: allowed` (with a `preview_note` saying why) or `preview: not allowed`.
+    can override this with `preview: allowed` (with a `preview_note` saying why) or `preview: not allowed`. Non-public
+    data only with an explicit `preview: allowed` and share_predictions: true.
     """
+    if dataset_meta.get('private_data'):
+        if dataset_meta.get('preview') == 'allowed' and dataset_meta.get('share_predictions') is True:
+            return True, f'allowed in dataset.yaml: {dataset_meta.get("preview_note")}'
+        return False, 'the data is not public'
     if dataset_meta.get('preview') == 'allowed':
         return True, f'allowed in dataset.yaml: {dataset_meta.get("preview_note")}'
     if dataset_meta.get('preview') == 'not allowed':
@@ -432,6 +491,22 @@ def preview_allowed(dataset_meta: dict) -> Tuple[bool, str]:
         if not (s.startswith('cc0') or s.startswith('cc-by')) or '-nd' in s:
             return False, f'the data license ({lic}) does not allow sharing adapted material'
     return True, 'the data license allows sharing adapted material with attribution'
+
+
+def source_lines(dataset_meta: dict) -> List[str]:
+    """
+    The first lines of the training data section of model and dataset cards: the source (a link if it has a URL),
+    the data license (per source if there are several) and, for non-public data, who allowed publishing models
+    trained on it.
+    """
+    src = dataset_meta['source']
+    name = src['name'] + (f', {src["release"]}' if src.get('release') else '')
+    out = [f'- Source: [{name}]({src["url"]})' if src.get('url') else f'- Source: {name}',
+           f'- Data license: {dataset_meta["license"]}']
+    out += [f'  - {s}: {sl}' for s, sl in (dataset_meta.get('license_per_source') or {}).items()]
+    if dataset_meta.get('private_data'):
+        out.append(f'- Permission to publish models trained on this data: {dataset_meta.get("data_permission")}')
+    return out
 
 
 def _dims(values, digits: int = 4) -> str:
@@ -535,15 +610,23 @@ def render_readme(dataset_meta: dict, hub_meta: dict, info: dict, repo_id: Optio
         for v, d in sorted(info['variants'].items(), key=lambda x: -(x[1]['cv_dice'] or 0)):
             mark = ' (default)' if v == default else ''
             out.append(f'| `{v}`{mark} | {cv_dice_text(d["cv_dice"])} | {"yes" if d["has_fold_all"] else "no"} |')
-        out += ['', 'Every fold\'s validation predictions and summary.json (per-label and per-case values) are in '
-                'this repo, next to the splits.', '']
+        if dataset_meta.get('private_data') and not info.get('predictions_published', True):
+            out += ['', 'The model was trained and cross-validated on non-public data. Published are only the results '
+                    'averaged over the cases, per label: pooled in `crossval_results_folds_0_1_2_3_4/summary.json` and '
+                    'per fold in `validation/summary.json` of each variant. Predictions, case identifiers and splits '
+                    'are not published, so nobody else can check or reproduce these numbers, and no other model is '
+                    'ranked against this one.', '']
+        elif dataset_meta.get('private_data'):
+            out += ['', 'The model was trained and cross-validated on non-public data. Every fold\'s validation '
+                    'predictions and summary.json (per-label and per-case values) are in this repo, next to the '
+                    'splits, but the images and reference segmentations are not public, so nobody else can check or '
+                    'reproduce these numbers.', '']
+        else:
+            out += ['', 'Every fold\'s validation predictions and summary.json (per-label and per-case values) are in '
+                    'this repo, next to the splits.', '']
 
     out += ['## Training data', '']
-    src = dataset_meta['source']
-    rel = f', {src["release"]}' if src.get('release') else ''
-    out += [f'- Source: [{src["name"]}{rel}]({src["url"]})', f'- Data license: {dataset_meta["license"]}']
-    for s, sl in (dataset_meta.get('license_per_source') or {}).items():
-        out.append(f'  - {s}: {sl}')
+    out += source_lines(dataset_meta)
     out.append(f'- Changes made to the data: {dataset_meta["data_changes"]}')
     for o in dataset_meta.get('obligations') or []:
         out.append(f'- Obligation: {o}')
@@ -551,8 +634,8 @@ def render_readme(dataset_meta: dict, hub_meta: dict, info: dict, repo_id: Optio
     if dataset_meta.get('acknowledgement'):
         out += ['## Acknowledgement', '', dataset_meta['acknowledgement'], '']
 
-    data_license = 'has no published license' if dataset_meta['license'].strip().lower() == 'unknown' else \
-        f'is licensed under {dataset_meta["license"]}'
+    data_license = 'is not public' if dataset_meta.get('private_data') else 'has no published license' \
+        if dataset_meta['license'].strip().lower() == 'unknown' else f'is licensed under {dataset_meta["license"]}'
     out += ['## License', '', f'The weights are licensed under {hub_meta["weights_license"]}. The data they were '
             f'trained on {data_license}.', '']
 

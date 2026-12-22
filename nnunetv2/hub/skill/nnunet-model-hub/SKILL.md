@@ -81,8 +81,8 @@ nnUNetv2_hub predict kits2019 -i input_folder -o output_folder
   folder with nnU-Net file names (`CASE_0000.nii.gz`, `CASE_0001.nii.gz`, ...).
 - Pass all cases in one call (or `load(...)` once and `predict_batch`): loading the model, and compiling it on a GPU,
   takes several seconds per call, and the first case is slower than the rest. The progress lines show the time per case.
-- Write the output where the user wants it; otherwise next to the input, or into the working directory if that is
-  not writable. Tell the user where it is.
+- Write the output where the user wants it; otherwise next to the input under another name (`-o ct_seg.nii.gz`, or a
+  new folder for several cases), or into the working directory if that is not writable. Tell the user where it is.
 - Output names: `-o seg.nii.gz` writes that file and `seg_provenance.json`; `-o folder` writes one file per case,
   named after the case without the `_0000` channel suffix, and `folder/hub_provenance.json`. The provenance file has
   the model, revision, settings, licenses and citations.
@@ -136,6 +136,8 @@ with load('kits2019', tta=True, folds=(0, 1, 2, 3, 4)) as model:  # options as i
   keep the largest connected components) only if the user wants clean masks, and say so.
 - CV Dice is nnU-Net's cross-validation Dice averaged over the labels; small and rare labels count as much as large
   ones, and it is not comparable with challenge metrics. Look at the per-label value of the structure you need.
+- A model marked `[non-public data]` was cross-validated on data that is not public, so nobody can check its CV Dice.
+  Say so when you report it.
 - Check before reporting: is the structure where it should be, in one piece if it should be, with plausible
   intensities (e.g. Hounsfield units in CT)? Does it touch the edge of the image (then it is cut off)? Report failures
   to the user rather than passing them on.
