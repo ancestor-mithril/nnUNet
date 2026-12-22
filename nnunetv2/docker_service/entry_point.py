@@ -762,8 +762,9 @@ def validate(args):
     summary_holder = {}
     for step_size, other in [
         (0.5, None),  # Must be first
-        (0.5, "train"),
-        (0.5, "benchmark_1"),  # last: runs alone on the GPU, after the validation parts finished
+        # (0.5, "train"),
+        (0.5, "benchmark_1"),
+        # (0.5, "benchmark_2"),
         # (0.5, "dilate_tromb"),
         # (0.35, None),
         # (0.45, None),
@@ -779,14 +780,15 @@ def validate(args):
                 return f"{name}_{other}"
             return name
 
-        if other == "benchmark_1":
+        if other == "benchmark_1" or other == "benchmark_2":
             save_folder = os.path.join(fold_path, "validation")
             os.makedirs(save_folder, exist_ok=True)
             benchmark_path = os.path.join(save_folder, f"{format_name('benchmarking', step_size, None)}.txt")
             if os.path.isfile(benchmark_path):
                 print(f"Benchmark already done for {step_size}: {benchmark_path}")
                 continue
-            benchmark_files = select_benchmark_cases(os.path.join(raw_path, "imagesTr"), num_cases=5, seed=1)
+            seed = int(other.split("_")[1])
+            benchmark_files = select_benchmark_cases(os.path.join(raw_path, "imagesTr"), num_cases=5, seed=seed)
             # a failed benchmark does not stop the validation: no benchmarking.txt is written, so it reruns next time
             if not run_benchmark(benchmark_files, args.fold, step_size, args.device, benchmark_path):
                 print("Benchmark failed. Check the logs above for the error")
