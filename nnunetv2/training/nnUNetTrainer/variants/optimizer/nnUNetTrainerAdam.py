@@ -71,7 +71,7 @@ class nnUNetTrainerMuon(nnUNetTrainerAdam):
     def __init__(self, plans: dict, configuration: str, fold: int, dataset_json: dict,
                  device: torch.device = torch.device('cuda')):
         super().__init__(plans, configuration, fold, dataset_json, device)
-        self.initial_lr = 1e-4
+        self.initial_lr = float(os.getenv("MUON_LR", "1e-4"))
 
     def configure_optimizers(self):
         from timm.optim.muon import Muon

@@ -30,6 +30,7 @@ num_epochs_range = [
     "1000_over",
     "1000_deep",
     "1000_deep-over",
+    "1000_3e4",
     "2000",
     "4000"
 ]
@@ -749,6 +750,9 @@ def train(args):
         elif parts[1] == "over":
             print("using oversample_thrombosis")
             envs["oversample_thrombosis"] = "1"
+        elif parts[1] == "3e4":
+            print("using learning rate 3e-4 for Muon")
+            envs["MUON_LR"] = "3e-4"
         else:
             print("Unknown parts[1]")
     command = (
