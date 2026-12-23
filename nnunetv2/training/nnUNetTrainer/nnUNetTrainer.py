@@ -78,6 +78,7 @@ from nnunetv2.training.lr_scheduler.polylr import PolyLRScheduler
 from nnunetv2.utilities.checkpoints import NO_OPTIMIZER_STATE_WARNING, check_checkpoint_storable, \
     load_checkpoint_file, other_format_filename, remove_checkpoint_files, safetensors_filename, save_checkpoint_file, \
     without_training_state
+from nnunetv2.utilities.channels_last import compile_options, convert_to_channels_last, match_momentum_memory_format
 from nnunetv2.utilities.collate_outputs import collate_outputs, outputs_to_host
 from nnunetv2.utilities.crossval_split import generate_crossval_split
 from nnunetv2.utilities.ddp import get_ddp_topology
@@ -130,6 +131,9 @@ def assert_model_finite(model, where):
 
 # fused SGD is not in every torch version nnU-Net supports
 SGD_HAS_FUSED = 'fused' in inspect.signature(torch.optim.SGD.__init__).parameters
+
+# see nnUNetTrainer._use_channels_last
+MAX_BATCH_SIZE_CHANNELS_LAST_EAGER = 16
 
 
 def zero_missing_momentum_buffers(optimizer: torch.optim.Optimizer) -> None:
@@ -347,17 +351,22 @@ class nnUNetTrainer(object):
                     self.enable_deep_supervision
                 ).to(self.device)
 
-            # USE_CHANNELS_LAST=1: weights and input batches in channels_last_3d (channels_last for 2d) on CUDA.
-            # Converted before the optimizer and torch.compile, so both see the final parameters and layout
+            # Channels-last memory format, converted before the optimizer and torch.compile, so both see the final
+            # parameters and layout. convert_to_channels_last keeps the format through the whole U-Net (also through
+            # the instance norms) and converts the network's input itself.
+            # Where it does not apply (other networks, torch < 2.5, GPUs older than Ampere) and USE_CHANNELS_LAST=1,
+            # fall back to converting only the weights and the input batches (see train_step / validation_step)
             self._input_memory_format = None
-            if os.getenv("USE_CHANNELS_LAST", "0") == "1":
-                if self.device.type == 'cuda':
+            if self._use_channels_last():
+                if convert_to_channels_last(self.network, self.device):
+                    self.print_to_log_file("Using channels-last memory format (convert_to_channels_last)")
+                elif os.getenv("USE_CHANNELS_LAST") == "1":
                     self._input_memory_format = torch.channels_last_3d \
                         if len(self.configuration_manager.patch_size) == 3 else torch.channels_last
                     self.network = self.network.to(memory_format=self._input_memory_format)
-                    self.print_to_log_file(f"Using memory format {self._input_memory_format}")
-                else:
-                    self.print_to_log_file("INFO: USE_CHANNELS_LAST ignored, it is only used on CUDA")
+                    self.print_to_log_file(f"Using memory format {self._input_memory_format} for weights and inputs")
+            elif os.getenv("USE_CHANNELS_LAST") == "1":
+                self.print_to_log_file("INFO: USE_CHANNELS_LAST ignored, it is only used on CUDA")
 
             self.optimizer, self.lr_scheduler = self.configure_optimizers()
 
@@ -365,7 +374,7 @@ class nnUNetTrainer(object):
             if self._do_i_compile():
                 self.print_to_log_file('Using torch.compile...')
                 set_default_inductor_cache_dir()
-                self.network = torch.compile(self.network)
+                self.network = torch.compile(self.network, options=compile_options(self.network))
 
             # if ddp, wrap in DDP wrapper
             if self.is_ddp:
@@ -408,6 +417,20 @@ class nnUNetTrainer(object):
         else:
             raise RuntimeError("You have called self.initialize even though the trainer was already initialized. "
                                "That should not happen.")
+
+    def _use_channels_last(self) -> bool:
+        """
+        Faster convolutions with the same result, see nnunetv2/utilities/channels_last.py.
+        USE_CHANNELS_LAST=1 forces it on (CUDA only), USE_CHANNELS_LAST=0 switches it off. Unset: the default below.
+        """
+        if self.device.type != 'cuda':
+            return False
+        env = os.getenv("USE_CHANNELS_LAST")
+        if env is not None:
+            return env == "1"
+        # without torch.compile the instance norm runs once per sample, which does not pay off for large batches
+        return \
+            (self._do_i_compile() or self.batch_size <= MAX_BATCH_SIZE_CHANNELS_LAST_EAGER)
 
     def _do_i_compile(self):
         # new default: compile is enabled!
@@ -1622,6 +1645,7 @@ class nnUNetTrainer(object):
             group.update(flags)
         # a foreach checkpoint has no momentum buffer for parameters that had not received a gradient yet
         zero_missing_momentum_buffers(self.optimizer)
+        match_momentum_memory_format(self.optimizer)
 
     @torch.inference_mode()
     def perform_actual_validation(self, save_probabilities: bool = False, step_size: float = 0.5,

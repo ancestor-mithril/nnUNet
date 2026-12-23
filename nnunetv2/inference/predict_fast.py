@@ -35,6 +35,7 @@ from nnunetv2.configuration import default_num_processes
 from nnunetv2.inference.export_prediction import export_prediction_from_logits
 from nnunetv2.inference.sliding_window_prediction import compute_gaussian
 from nnunetv2.preprocessing.preprocessors.default_preprocessor import skip_seg_kwargs
+from nnunetv2.utilities.channels_last import compile_options
 from nnunetv2.utilities.file_path_utilities import get_output_folder
 from nnunetv2.utilities.helpers import compile_available, empty_cache, set_default_inductor_cache_dir
 from nnunetv2.utilities.logging import perf_logger
@@ -122,7 +123,8 @@ class FastPredictor:
             available, why = compile_available(device)
             if available:
                 set_default_inductor_cache_dir()
-                self.network = torch.compile(module, dynamic=False)
+                # the predictor may have converted the U-Net with convert_to_channels_last already
+                self.network = torch.compile(module, dynamic=False, options=compile_options(module))
             else:
                 log(f'WARNING: torch.compile is not available ({why}). Running without it, which is slower')
         compiled = self.network is not self.module

@@ -39,6 +39,7 @@ from nnunetv2.inference.export_prediction import export_prediction_from_logits, 
 from nnunetv2.inference.sliding_window_prediction import compute_gaussian, \
     compute_steps_for_sliding_window
 from nnunetv2.preprocessing.preprocessors.default_preprocessor import skip_seg_kwargs
+from nnunetv2.utilities.channels_last import compile_options, convert_to_channels_last
 from nnunetv2.utilities.file_path_utilities import get_output_folder, check_workers_alive_and_busy
 from nnunetv2.utilities.checkpoints import find_checkpoint_file, load_checkpoint_file
 from nnunetv2.utilities.find_objects import recursive_find_trainer_class_by_name
@@ -236,11 +237,13 @@ class nnUNetPredictor(object):
 
         self.plans_manager = plans_manager
         self.configuration_manager = configuration_manager
-
         if not isinstance(parameters[0], str):
             # initialize network with first set of parameters, also see https://github.com/MIC-DKFZ/nnUNet/issues/2520
             network.load_state_dict(parameters[0])
             self._loaded_parameters = (weakref.ref(network), parameters[0])
+        if not self.use_tensor_rt:
+            # before the per-fold deepcopies below, so that all of them keep the format. TensorRT picks its own layout
+            convert_to_channels_last(network, self.device)
         self.network = network
 
 
@@ -297,7 +300,7 @@ class nnUNetPredictor(object):
                     else:
                         perf_logger.warning(f"Could not save compiled model to {compiled_path}")
                 elif use_compile:
-                    network = torch.compile(network)
+                    network = torch.compile(network, options=compile_options(network))
                     set_default_inductor_cache_dir()
                     print('Using torch.compile')
             if self.keep_model_on_cpu:
@@ -325,6 +328,7 @@ class nnUNetPredictor(object):
         """
         self.plans_manager = plans_manager
         self.configuration_manager = configuration_manager
+        # the network of the running trainer, which has decided on the memory format itself
         self.network = network
         # we don't know what network holds, so the first prediction loads parameters[0]
         self._loaded_parameters = None
@@ -360,7 +364,7 @@ class nnUNetPredictor(object):
         elif allow_compile:
             print('Using torch.compile')
             set_default_inductor_cache_dir()
-            self.network = torch.compile(self.network)
+            self.network = torch.compile(self.network, options=compile_options(self.network))
 
     @staticmethod
     def auto_detect_available_folds(model_training_output_dir, checkpoint_name):
