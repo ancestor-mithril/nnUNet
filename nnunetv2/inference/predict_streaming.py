@@ -984,8 +984,8 @@ class nnUNetPredictorStreaming(nnUNetPredictor):
                                              num_input_channels, num_output_channels, allow_init=False,
                                              deep_supervision=False)
             convert_to_channels_last(network, self.device)
-            self.manual_initialization(network, plans_manager, configuration_manager, parameters, dataset_json,
-                                       trainer_name, inference_allowed_mirroring_axes)
+            self.manual_initialization(network, plans_manager, configuration_manager, dataset_json, trainer_name,
+                                       inference_allowed_mirroring_axes, parameters=parameters)
             if background:
                 loader = {'parameters': None, 'error': None}
 

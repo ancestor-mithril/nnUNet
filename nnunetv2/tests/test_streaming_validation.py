@@ -48,8 +48,8 @@ class TestTrainerValidationPredictor(_Base):
                                                     device=device, allow_tqdm=False, feature_ring=fr)
             ref = _predictor(device)
             ref.plans_manager.get_label_manager = lambda dataset_json: ref.label_manager
-            p.manual_initialization(trainer_network, ref.plans_manager, ref.configuration_manager, [None], {},
-                                    'nnUNetTrainer', (0, 1, 2))
+            p.manual_initialization(trainer_network, ref.plans_manager, ref.configuration_manager, {},
+                                    'nnUNetTrainer', (0, 1, 2), parameters=[None])
             p.setup_feature_ring()
             self.assertEqual(p._detached_head is not None, fr)
             if fr:
@@ -115,12 +115,12 @@ class TestDDPCompiledTrainerNetwork(unittest.TestCase):
         with mock.patch.dict(os.environ, {'nnUNet_compile': 'True'}):
             for network in (DDP(torch.compile(_net())), DDP(_net()), torch.compile(_net())):
                 p = nnUNetPredictor(device=torch.device('cpu'), allow_tqdm=False)
-                p.manual_initialization(network, plans_manager, None, None, {}, 'nnUNetTrainer', None)
+                p.manual_initialization(network, plans_manager, None, {}, 'nnUNetTrainer', None)
                 self.assertIs(p.network, network)
             # outside DDP an uncompiled network is still compiled when nnUNet_compile is set
             net = _net()
             p = nnUNetPredictor(device=torch.device('cpu'), allow_tqdm=False)
-            p.manual_initialization(net, plans_manager, None, None, {}, 'nnUNetTrainer', None)
+            p.manual_initialization(net, plans_manager, None, {}, 'nnUNetTrainer', None)
             self.assertTrue(is_optimized_module(p.network))
             self.assertIs(unwrap_network(p.network), net)
 
@@ -132,7 +132,7 @@ class TestDDPCompiledTrainerNetwork(unittest.TestCase):
             p = nnUNetPredictorStreamingFromTrainer(tile_step_size=0.5, use_gaussian=True, use_mirroring=False,
                                                     device=torch.device('cpu'), allow_tqdm=False)
             p.manual_initialization(DDP(torch.compile(trainer_net)), ref.plans_manager, ref.configuration_manager,
-                                    [None], {}, 'nnUNetTrainer', None)
+                                    {}, 'nnUNetTrainer', None, parameters=[None])
             p.setup_feature_ring()
         try:
             self.assertTrue(p.feature_ring_status.startswith('on'), p.feature_ring_status)

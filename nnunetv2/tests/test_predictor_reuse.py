@@ -135,7 +135,7 @@ class TestWeightsStayLoaded(unittest.TestCase):
         reference = _predictor_from_folder(weights[:1])
         predictor = nnUNetPredictor(device=torch.device('cpu'), perform_everything_on_device=False, allow_tqdm=False)
         predictor.manual_initialization(network, reference.plans_manager, reference.configuration_manager,
-                                        weights[:1], DATASET_JSON, 'nnUNetTrainer', (0, 1, 2))
+                                        DATASET_JSON, 'nnUNetTrainer', (0, 1, 2), parameters=weights[:1])
         for i, data in enumerate(_cases(3)):
             logits, n_loads = self._predict_counting_loads(predictor, data)
             self.assertEqual(n_loads, 1 if i == 0 else 0)

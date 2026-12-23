@@ -322,12 +322,17 @@ class nnUNetPredictor(object):
                               configuration_manager: ConfigurationManager,
                               dataset_json: dict, trainer_name: str,
                               inference_allowed_mirroring_axes: Optional[Tuple[int, ...]],
-                              output_folder: str) -> None:
+                              output_folder: Optional[str] = None,
+                              parameters: Optional[List[Optional[dict]]] = None) -> None:
         """
         This is used by the nnUNetTrainer to initialize nnUNetPredictor for the final validation
+        output_folder: where compiled_model_trt.ep is, only needed with USE_TENSOR_RT=1.
+        parameters: the state dicts of the folds, used by nnUNetPredictorStreaming (list_of_parameters). [None] means
+        one model whose weights the network holds already.
         """
         self.plans_manager = plans_manager
         self.configuration_manager = configuration_manager
+        self.list_of_parameters = parameters
         # the network of the running trainer, which has decided on the memory format itself
         self.network = network
         # we don't know what network holds, so the first prediction loads parameters[0]
@@ -359,6 +364,8 @@ class nnUNetPredictor(object):
             self.network = self.network.to(device=self.device, dtype=torch.float16)
 
         if self.use_tensor_rt:
+            if output_folder is None:
+                raise ValueError('USE_TENSOR_RT=1 needs output_folder (where compiled_model_trt.ep is)')
             print("Using tensor rt")
             self.network = self.load_trt(os.path.join(output_folder, f"compiled_model_trt.ep"))
         elif allow_compile:

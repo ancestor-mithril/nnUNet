@@ -157,9 +157,9 @@ class StreamingValidationMixin:
                                                         verbose=False, verbose_preprocessing=False, allow_tqdm=False,
                                                         feature_ring=self.streaming_feature_ring)
         # [None]: one resident model, whose weights the network already holds (nnUNetPredictorStreamingFromTrainer)
-        predictor.manual_initialization(self.network, self.plans_manager, self.configuration_manager, [None],
+        predictor.manual_initialization(self.network, self.plans_manager, self.configuration_manager,
                                         self.dataset_json, self.__class__.__name__,
-                                        self.inference_allowed_mirroring_axes)
+                                        self.inference_allowed_mirroring_axes, self.output_folder, parameters=[None])
         # feature ring: the output layer comes off the trainer's network here and goes back in the finally below
         predictor.setup_feature_ring()
         self._log_streaming_validation_notice(predictor)

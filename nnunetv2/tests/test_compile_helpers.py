@@ -96,7 +96,7 @@ class TestCompileWithoutTriton(unittest.TestCase):
         network = torch.nn.Conv2d(1, 1, 1)
         plans_manager = SimpleNamespace(get_label_manager=lambda dataset_json: None)
         with _no_triton(), mock.patch.dict(os.environ, _environ_with_compile('t'), clear=True):
-            predictor.manual_initialization(network, plans_manager, None, None, {}, 'nnUNetTrainer', None)
+            predictor.manual_initialization(network, plans_manager, None, {}, 'nnUNetTrainer', None)
         self.assertIs(predictor.network, network)
 
     def test_compile_available(self):
