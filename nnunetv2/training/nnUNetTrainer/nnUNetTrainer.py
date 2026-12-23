@@ -68,6 +68,7 @@ from nnunetv2.training.lr_scheduler.polylr import PolyLRScheduler
 from nnunetv2.utilities.checkpoints import NO_OPTIMIZER_STATE_WARNING, check_checkpoint_storable, \
     load_checkpoint_file, other_format_filename, remove_checkpoint_files, safetensors_filename, save_checkpoint_file, \
     without_training_state
+from nnunetv2.utilities.channels_last import compile_options, convert_to_channels_last, match_momentum_memory_format
 from nnunetv2.utilities.collate_outputs import collate_outputs, outputs_to_host
 from nnunetv2.utilities.crossval_split import generate_crossval_split
 from nnunetv2.utilities.ddp import get_ddp_topology
@@ -82,6 +83,9 @@ from nnunetv2.utilities.plans_handling.plans_handler import PlansManager, Config
 
 # fused SGD is not in every torch version nnU-Net supports
 SGD_HAS_FUSED = 'fused' in inspect.signature(torch.optim.SGD.__init__).parameters
+
+# see nnUNetTrainer._use_channels_last
+MAX_BATCH_SIZE_CHANNELS_LAST_EAGER = 16
 
 
 def zero_missing_momentum_buffers(optimizer: torch.optim.Optimizer) -> None:
@@ -302,13 +306,17 @@ class nnUNetTrainer(object):
                     self.enable_deep_supervision
                 ).to(self.device)
 
+            # before the optimizer is created, see convert_to_channels_last
+            if self._use_channels_last():
+                convert_to_channels_last(self.network, self.device)
+
             self.optimizer, self.lr_scheduler = self.configure_optimizers()
 
             # compile network for free speedup
             if self._do_i_compile():
                 self.print_to_log_file('Using torch.compile...')
                 set_default_inductor_cache_dir()
-                self.network = torch.compile(self.network)
+                self.network = torch.compile(self.network, options=compile_options(self.network))
 
             # if ddp, wrap in DDP wrapper
             if self.is_ddp:
@@ -351,6 +359,12 @@ class nnUNetTrainer(object):
         else:
             raise RuntimeError("You have called self.initialize even though the trainer was already initialized. "
                                "That should not happen.")
+
+    def _use_channels_last(self) -> bool:
+        """Faster convolutions with the same result, see nnunetv2/utilities/channels_last.py."""
+        # without torch.compile the instance norm runs once per sample, which does not pay off for large batches
+        return self.device.type == 'cuda' and \
+            (self._do_i_compile() or self.batch_size <= MAX_BATCH_SIZE_CHANNELS_LAST_EAGER)
 
     def _do_i_compile(self):
         # new default: compile is enabled!
@@ -1479,6 +1493,7 @@ class nnUNetTrainer(object):
             group.update(flags)
         # a foreach checkpoint has no momentum buffer for parameters that had not received a gradient yet
         zero_missing_momentum_buffers(self.optimizer)
+        match_momentum_memory_format(self.optimizer)
 
     def perform_actual_validation(self, save_probabilities: bool = False):
         self.set_deep_supervision_enabled(False)
