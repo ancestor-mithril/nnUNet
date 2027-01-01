@@ -365,7 +365,8 @@ def load_labels(labels_json):
         raise RuntimeError(error_msg) from e
 
 
-def update_network_config(path, enc=None, dec=None, features=None, config="3d_fullres", patch_size=None, spacing=None):
+def update_network_config(path, enc=None, dec=None, features=None, config="3d_fullres", patch_size=None, spacing=None,
+                          nonlin=None):
     with open(path) as f:
         plans = json.load(f)
 
@@ -403,6 +404,10 @@ def update_network_config(path, enc=None, dec=None, features=None, config="3d_fu
         arch["n_conv_per_stage_decoder"] = dec
     if features:
         arch["features_per_stage"] = features
+    if nonlin:
+        # nonlin_kwargs ({'inplace': True}) stay, SiLU accepts inplace as well
+        print("Updating nonlin from", arch["nonlin"], "to", nonlin)
+        arch["nonlin"] = nonlin
     new_n = len(arch["features_per_stage"])
     if arch["n_stages"] != new_n:
         print("Updating n_stages from", arch["n_stages"], "to", new_n)
@@ -419,6 +424,7 @@ def update_network_config(path, enc=None, dec=None, features=None, config="3d_fu
     print("features_per_stage", arch["features_per_stage"])
     print("n_blocks_per_stage", arch["n_blocks_per_stage"])
     print("n_conv_per_stage_decoder", arch["n_conv_per_stage_decoder"])
+    print("nonlin", arch["nonlin"])
 
     with open(path, "w") as f:
         json.dump(plans, f, indent=4)
@@ -550,7 +556,29 @@ def preprocess(args):
             patch_size=[256, 128, 128],
             spacing=[1.0, 1.0, 1.0],
         )
-    elif model_size == 23:  # 5 resolution levels, big decoder, 0.6
+    elif model_size == 23:  # 5 resolution levels, 0.6, SiLU
+        print("update_network_config, 5 resolution levels, 0.6, SiLU")
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6],
+            nonlin="torch.nn.SiLU",
+        )
+    elif model_size == 24:  # 5 resolution levels, 1.0, SiLU
+        print("update_network_config, 5 resolution levels, 1.0, SiLU")
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[1, 3, 5, 6, 7, 8],
+            dec=[1, 1, 1, 1, 1],
+            features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+            nonlin="torch.nn.SiLU",
+        )
+    elif model_size == 25:  # 5 resolution levels, big decoder, 0.6
         print("update_network_config, 5 resolution levels, big decoder, 0.6")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
@@ -560,33 +588,13 @@ def preprocess(args):
             patch_size=[256, 128, 128],
             spacing=[0.6, 0.6, 0.6],
         )
-    elif model_size == 24:  # 5 resolution levels, big decoder, 1.0
+    elif model_size == 26:  # 5 resolution levels, big decoder, 1.0
         print("update_network_config, 5 resolution levels, big decoder, 1.0")
         update_network_config(
             os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
             enc=[1, 3, 5, 6, 7, 8],
             dec=[2, 2, 2, 2, 2],
             features=[32, 64, 160, 256, 320, 400],
-            patch_size=[256, 128, 128],
-            spacing=[1.0, 1.0, 1.0],
-        )
-    elif model_size == 25:  # 6 resolution levels, 0.6
-        print("update_network_config, 6 resolution levels, 0.6")
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[2, 4, 5, 6, 7, 8, 9],
-            dec=[1, 1, 1, 1, 1, 1],
-            features=[32, 64, 160, 256, 320, 400, 512],
-            patch_size=[256, 128, 128],
-            spacing=[0.6, 0.6, 0.6],
-        )
-    elif model_size == 26:  # 6 resolution levels, 1.0
-        print("update_network_config, 6 resolution levels, 1.0")
-        update_network_config(
-            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
-            enc=[2, 4, 5, 6, 7, 8, 9],
-            dec=[1, 1, 1, 1, 1, 1],
-            features=[32, 64, 160, 256, 320, 400, 512],
             patch_size=[256, 128, 128],
             spacing=[1.0, 1.0, 1.0],
         )
