@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import time
 from collections import defaultdict
+from functools import partial
 from pathlib import Path
 
 import SimpleITK as sitk
@@ -16,6 +17,7 @@ import numpy as np
 import torch.accelerator
 from label_metrics import evaluate_folders, KFoldResult, evaluate_files
 from tqdm import tqdm
+from tqdm.contrib.concurrent import process_map
 from prettytable import PrettyTable
 
 num_epochs_range = [
@@ -320,29 +322,33 @@ def remap_segmentation_labels(
     sitk.WriteImage(remapped_img, output_path)
 
 
-def pre_preprocess(labels, original_labels, labels_tr):
+def _pre_preprocess_file(f, labels, original_labels, labels_tr):
+    mask = os.path.join(original_labels, f)
+    mask_labels = mask.replace(".nii.gz", ".json")
+    if not os.path.exists(mask_labels):
+        raise FileNotFoundError(f"mask_labels {mask_labels} not available!")
+    new_mask = os.path.join(labels_tr, f)
+
+    with open(mask_labels, "r") as fp:
+        mask_labels = json.load(fp)
+
+    mapping = {}
+    for k, v in labels.items():
+        if k in mask_labels:
+            mapping[mask_labels[k]] = v
+
+    remap_segmentation_labels(mask, mapping, new_mask)
+
+
+def pre_preprocess(labels, original_labels, labels_tr, num_workers=None):
     os.makedirs(labels_tr, exist_ok=True)
     labels = labels.copy()
     del labels["background"]
 
     files = [x for x in os.listdir(original_labels) if x.endswith(".nii.gz")]
 
-    for f in tqdm(files, desc="Preprocessing masks"):
-        mask = os.path.join(original_labels, f)
-        mask_labels = mask.replace(".nii.gz", ".json")
-        if not os.path.exists(mask_labels):
-            raise FileNotFoundError(f"mask_labels {mask_labels} not available!")
-        new_mask = os.path.join(labels_tr, f)
-
-        with open(mask_labels, "r") as fp:
-            mask_labels = json.load(fp)
-
-        mapping = {}
-        for k, v in labels.items():
-            if k in mask_labels:
-                mapping[mask_labels[k]] = v
-
-        remap_segmentation_labels(mask, mapping, new_mask)
+    process_map(partial(_pre_preprocess_file, labels=labels, original_labels=original_labels, labels_tr=labels_tr),
+                files, max_workers=num_workers, chunksize=1, desc="Preprocessing masks")
 
 
 def load_labels(labels_json):
@@ -489,7 +495,7 @@ def preprocess(args):
     with open(dataset_json, "w") as f:
         json.dump(dataset, f)
     labels_tr = os.path.join(raw_path, "labelsTr")
-    pre_preprocess(labels, original_labels, labels_tr)
+    pre_preprocess(labels, original_labels, labels_tr, args.num_workers)
 
     envs = {**os.environ}
     command = (
