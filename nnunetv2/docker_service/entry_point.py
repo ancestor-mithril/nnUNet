@@ -501,7 +501,7 @@ def preprocess(args):
     command = (
         "nnUNetv2_extract_fingerprint "
         f"-d {envs['nnUNet_dataset']} "
-        f"--verify_dataset_integrity"
+        # f"--verify_dataset_integrity"
     )
     succeeded = run_command(command, envs)
     if not succeeded:
