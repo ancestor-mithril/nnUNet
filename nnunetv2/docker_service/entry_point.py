@@ -48,6 +48,8 @@ custom_sizes = [
     28,
     29,
     30,
+    31,
+    32,
 ]
 std_sizes = [
     8,
@@ -635,6 +637,26 @@ def preprocess(args):
             enc=[2, 4, 5, 6, 7, 8],
             dec=[2, 2, 2, 2, 2],
             features=[32, 64, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[1.0, 1.0, 1.0],
+        )
+    elif model_size == 31:  # 5 resolution levels, big and wide encoder, big decoder, 0.6
+        print("update_network_config, 5 resolution levels, big and wide encoder, big decoder, 0.6")
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[48, 96, 160, 256, 320, 400],
+            patch_size=[256, 128, 128],
+            spacing=[0.6, 0.6, 0.6],
+        )
+    elif model_size == 32:  # 5 resolution levels, big and wide encoder, big decoder, 1.0
+        print("update_network_config, 5 resolution levels, big and wide encoder, big decoder, 1.0")
+        update_network_config(
+            os.path.join(preprocess_path, "nnUNetResEncUNetLPlans_torchres.json"),
+            enc=[2, 4, 5, 6, 7, 8],
+            dec=[2, 2, 2, 2, 2],
+            features=[48, 96, 160, 256, 320, 400],
             patch_size=[256, 128, 128],
             spacing=[1.0, 1.0, 1.0],
         )
