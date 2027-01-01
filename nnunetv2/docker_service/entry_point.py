@@ -1,6 +1,7 @@
 import argparse
 import glob
 import json
+import logging
 import os
 import random
 import shlex
@@ -19,6 +20,8 @@ from label_metrics import evaluate_folders, KFoldResult, evaluate_files
 from tqdm import tqdm
 from tqdm.contrib.concurrent import process_map
 from prettytable import PrettyTable
+
+logger = logging.getLogger("entry_point")
 
 num_epochs_range = [
     "1",
@@ -61,7 +64,7 @@ model_sizes_range = list(sorted(custom_sizes + std_sizes))
 
 def run_command(command, envs):
     command = command.strip()
-    print("Running command:", command)
+    logger.info(f"Running command: {command}")
     try:
         subprocess.run(command, env=envs, check=True, shell=True)
         return True
@@ -151,7 +154,7 @@ def run_benchmark(files, fold, step_size, device, output_file):
 def run_command_logged(command, envs, log_file):
     """Runs command, its output goes to the console and to the open log_file. Returns the exit code."""
     command = command.strip()
-    print("Running command:", command)
+    logger.info(f"Running command: {command}")
     log_file.write(f"Command: {command}\n")
     log_file.flush()
     process = subprocess.Popen(command, env={**envs, "PYTHONUNBUFFERED": "1"}, shell=True, stdout=subprocess.PIPE,
@@ -303,6 +306,7 @@ def inference(args):
             print("Inference failed. Check the logs for the error")
             raise RuntimeError("Inference failed")
         print("Inference succeeded")
+    logger.info(f"Inference finished for {len(files)} files, predictions written to {args.output}")
 
 
 def remap_segmentation_labels(
@@ -436,6 +440,7 @@ def update_network_config(path, enc=None, dec=None, features=None, config="3d_fu
 
     with open(path, "w") as f:
         json.dump(plans, f, indent=4)
+    logger.info(f"Network config updated in {path}")
 
 
 def preprocess(args):
@@ -495,7 +500,9 @@ def preprocess(args):
     with open(dataset_json, "w") as f:
         json.dump(dataset, f)
     labels_tr = os.path.join(raw_path, "labelsTr")
+    logger.info(f"dataset.json written to {dataset_json}")
     pre_preprocess(labels, original_labels, labels_tr, args.num_workers)
+    logger.info(f"Masks remapped into {labels_tr}")
 
     envs = {**os.environ}
     command = (
@@ -514,6 +521,7 @@ def preprocess(args):
         if not succeeded:
             print("Fingerprint extraction failed failed. Check the logs for the error")
             raise RuntimeError("Fingerprint extraction failed twice")
+    logger.info("Fingerprint extraction finished")
     command = (
         "nnUNetv2_plan_experiment "
         f"-d {envs['nnUNet_dataset']} "
@@ -524,6 +532,7 @@ def preprocess(args):
     if not succeeded:
         print("Planning failed. Check the logs for the error")
         raise RuntimeError("Planning failed")
+    logger.info(f"Experiment planning finished for model_size {model_size}")
     if model_size == 19:  # 4 resolution levels, 0.6
         print("update_network_config, 4 resolution levels, 0.6")
         update_network_config(
@@ -677,6 +686,7 @@ def preprocess(args):
     if not succeeded:
         print("Preprocess failed. Check the logs for the error")
         raise RuntimeError("Preprocess failed")
+    logger.info("nnUNetv2_preprocess finished")
 
     command = (
         "nnUNetv2_train "
@@ -694,6 +704,7 @@ def preprocess(args):
     if not succeeded:
         print("Split creation failed. Check the logs for the error")
         raise RuntimeError("Split creation failed")
+    logger.info("Split creation finished, preprocessing done")
 
 
 def get_num_epochs(num_epochs):
@@ -805,6 +816,7 @@ def train(args):
     if not succeeded:
         print("Training failed. Check the logs for the error")
         raise RuntimeError("Training failed")
+    logger.info(f"Training finished for fold {args.fold}")
     validate(args)
 
 
@@ -962,6 +974,7 @@ def validate(args):
                 raise RuntimeError("Validation failed during inference")
             with open(validation_done_path, "w") as f:
                 f.write(str(succeeded))
+            logger.info(f"Validation inference finished for fold {args.fold}, step_size {step_size}, {other}")
         else:
             print(f"Validation already done for {step_size}, {other}")
 
@@ -994,6 +1007,7 @@ def validate(args):
         print(f"Serialized evaluation written to {serialized_path}")
         print(f"Validation metrics written to {metrics_path}")
         print(f"Validation report written to {report_path}")
+        logger.info(f"Evaluation finished for fold {args.fold}, step_size {step_size}, {other}")
 
         stratification_file = os.path.join(preprocess_path, "stratification.json")
         if os.path.isfile(stratification_file):
@@ -1035,6 +1049,7 @@ def validate(args):
     dice_table = make_global_dice_table(summary_holder)
     with open(os.path.join(save_folder, f"dice_summary.json"), "w") as f:
         f.write(str(dice_table))
+    logger.info(f"Validation finished for fold {args.fold}")
 
 
 def make_fold_dice_table(
@@ -1241,6 +1256,7 @@ def cross_validate(args):
     dice_table = make_fold_dice_table(summary_holder)
     with open(os.path.join(output, f"dice_summary.json"), "w") as f:
         f.write(str(dice_table))
+    logger.info(f"Cross validation finished, results written to {output}")
 
 
 def props(_):
@@ -1279,6 +1295,7 @@ def props(_):
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s", force=True)
     parser = argparse.ArgumentParser()
     subparsers = parser.add_subparsers(dest="command", help="Available subcommands", required=True)
 
