@@ -782,6 +782,9 @@ def train(args):
         **os.environ,
     }
     if parts is not None:
+        if parts[1] == "wl1":
+            print("Hacking wl1 and replacing it with 3e4")
+            parts[1] = "3e4"
         print(f"Using parts {parts}")
         if parts[1] == "wl1":
             print("Using wl1")
